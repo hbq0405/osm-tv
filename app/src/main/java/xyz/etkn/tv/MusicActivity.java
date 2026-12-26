@@ -17,7 +17,7 @@ public final class MusicActivity extends TvActivity {
     private final List<JSONObject> tracks=new ArrayList<>();
     private final List<JSONObject> displayedVideos = new ArrayList<>();
     private int revision,offset,total;
-    private boolean loading,tracksOnly,loaded,pageFailed,albumHasVideos;
+    private boolean loading,tracksOnly,loaded,pageFailed,showAlbumTracks;
     private android.os.CancellationSignal pageRequest;
     private android.os.CancellationSignal playRequest;
     private boolean listPlaying;
@@ -31,9 +31,13 @@ public final class MusicActivity extends TvActivity {
     private View previousFocus;
     private int menuTransitionKey;
     static void open(Context context,String parent,String tab,String key,String title){context.startActivity(new Intent(context,MusicActivity.class).putExtra("parent",parent).putExtra("tab",tab).putExtra("key",key).putExtra("title",title));}
+    static void openSearchAlbum(Context context,String library,String key,String title,boolean showTracks,String trackId){
+        context.startActivity(new Intent(context,MusicActivity.class).putExtra("parent",library).putExtra("tab","albums")
+                .putExtra("key",key).putExtra("title",title).putExtra("videos",showTracks).putExtra("focusTrack",trackId));
+    }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);Intent intent=getIntent();parent=value(intent,"parent","");tab=value(intent,"tab","recommended");key=value(intent,"key","");title=value(intent,"title","音乐");
-        albumHasVideos=intent.getBooleanExtra("videos",false);
+        showAlbumTracks=intent.getBooleanExtra("videos",false);
         FrameLayout stage=new FrameLayout(this);
         screenScroll=new FocusScroll.Vertical(this);screenScroll.setFillViewport(true);screenScroll.setClipToPadding(false);
         root=column();root.setPadding(dp(36),dp(20),dp(36),dp(28));screenScroll.addView(root);stage.addView(screenScroll,new FrameLayout.LayoutParams(-1,-1));
@@ -48,7 +52,7 @@ public final class MusicActivity extends TvActivity {
         nav=row();nav.setGravity(Gravity.CENTER_VERTICAL);nav.setBaselineAligned(false);nav.setPadding(dp(12),dp(8),dp(12),dp(8));
         mainMenu=new HorizontalScrollView(this);mainMenu.setHorizontalScrollBarEnabled(false);mainMenu.setBackground(capsuleSurface(TvAppearance.surface(appearanceDark())));mainMenu.addView(nav,new FrameLayout.LayoutParams(-2,-1));mainMenu.setVisibility(View.GONE);
         FrameLayout.LayoutParams menuBounds=new FrameLayout.LayoutParams(-2,dp(68),Gravity.TOP|Gravity.CENTER_HORIZONTAL);menuBounds.topMargin=dp(12);stage.addView(mainMenu,menuBounds);
-        mainMenuItem("首页",()->openHome("home"));mainMenuItem("媒体库",()->openHome("library"));mainMenuItem("音乐",()->{tab="recommended";key="";tracksOnly=false;load();});mainMenuItem("照片",()->PhotoActivity.open(this,"","照片"));mainMenuItem("收藏",()->openHome("favorites"));mainMenuItem("搜索",()->openHome("search"));mainMenuItem("设置",()->open(SettingsActivity.class));
+        mainMenuItem("首页",()->openHome("home"));mainMenuItem("继续观看",()->openHome("resume"));mainMenuItem("媒体库",()->openHome("library"));mainMenuItem("音乐",()->{tab="recommended";key="";tracksOnly=false;load();});mainMenuItem("照片",()->PhotoActivity.open(this,"","照片"));mainMenuItem("收藏",()->openHome("favorites"));mainMenuItem("搜索",()->openHome("search"));mainMenuItem("设置",()->open(SettingsActivity.class));
         screenScroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->nextPageIfNeeded());
         root.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->nextPageIfNeeded());
         setContentView(stage);musicMenu.getChildAt(Math.max(0,Arrays.asList(TABS).indexOf(tab))).requestFocus();
@@ -81,7 +85,7 @@ public final class MusicActivity extends TvActivity {
         for(int i=0;i<TABS.length;i++){Button choice=(Button)musicMenu.getChildAt(i);themeText(choice,TABS[i].equals(tab)?ACCENT:TEXT);choice.setTypeface(null,TABS[i].equals(tab)?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);}
         if(tab.equals("recommended")){recommendations();return;}
         if(tab.equals("playlists")&&key.isEmpty()){playlists();return;}
-        if(tab.equals("albums")&&!key.isEmpty()&&!albumHasVideos){playAlbum(key,title);return;}
+        if(tab.equals("albums")&&!key.isEmpty()&&!showAlbumTracks){playAlbum(key,title);return;}
         listing=grid(content,tracksOnly||tab.equals("songs")||tab.equals("videos")||tab.equals("folders")||!key.isEmpty()&&!tab.equals("artists")?300:140,12,104);
         listing.setPadding(0,dp(8),0,dp(12));more=button("重试加载",this::page);more.setVisibility(View.GONE);content.addView(more);page();
     }
@@ -114,8 +118,12 @@ public final class MusicActivity extends TvActivity {
             if(start==0){JSONObject info=result.optJSONObject("Artist");artist=info;if(info!=null&&!tracksOnly){LinearLayout header=column();header.setPadding(dp(12),dp(8),dp(12),dp(12));TextView bio=text(info.optString("Overview"),14,MUTED);bio.setMaxLines(4);header.addView(bio);header.addView(button("播放歌手全部歌曲",()->{tracksOnly=true;load();}));content.addView(header,0);}
                 JSONArray folders=result.optJSONArray("Folders");if(folders!=null&&folders.length()>0){GridLayout folderGrid=grid(content,140,12,104);content.removeView(folderGrid);content.addView(folderGrid,0);for(JSONObject folder:items(folders))MusicViews.card(this,folderGrid,folder,()->openGroup(folder),false);}
             }
-            if(start==0){if(tab.equals("albums")&&albumHasVideos&&!rows.isEmpty())content.addView(button("播放专辑歌曲",()->playAlbum(key,title)),0);List<JSONObject> videos=items(result.optJSONArray("Videos"));if(!videos.isEmpty()){LinearLayout section=column();section.addView(text("音乐视频",20,TEXT));GridLayout videoGrid=grid(section,300,12,104);for(JSONObject video:videos)MusicViews.card(this,videoGrid,video,()->playVideo(video,videos),false);content.addView(section);}}
-            for(JSONObject item:rows){boolean track=item.optString("Kind").isEmpty()&&"Audio".equals(item.optString("Type"));if(track)tracks.add(item);if(item.optBoolean("MusicVideo"))displayedVideos.add(item);View card=MusicViews.card(this,listing,item,()->{if(item.optBoolean("MusicVideo"))openVideo(item);else if(track)play(item,tracks,path());else openGroup(item);},track);if(track)bindTrack(card,item);}
+            if(start==0){if(tab.equals("albums")&&showAlbumTracks&&!rows.isEmpty())content.addView(button("播放专辑歌曲",()->playAlbum(key,title)),0);List<JSONObject> videos=items(result.optJSONArray("Videos"));if(!videos.isEmpty()){LinearLayout section=column();section.addView(text("音乐视频",20,TEXT));GridLayout videoGrid=grid(section,300,12,104);for(JSONObject video:videos)MusicViews.card(this,videoGrid,video,()->playVideo(video,videos),false);content.addView(section);}}
+            for(JSONObject item:rows){boolean track=item.optString("Kind").isEmpty()&&"Audio".equals(item.optString("Type"));if(track)tracks.add(item);if(item.optBoolean("MusicVideo"))displayedVideos.add(item);View card=MusicViews.card(this,listing,item,()->{if(item.optBoolean("MusicVideo"))openVideo(item);else if(track)play(item,tracks,path());else openGroup(item);},track);if(track)bindTrack(card,item);
+                if(track&&item.optString("Id").equals(getIntent().getStringExtra("focusTrack"))){
+                    getIntent().removeExtra("focusTrack");card.requestFocus();
+                }
+            }
             if(rows.isEmpty())total=offset;updateSorting();
             int videoCount=result.optJSONArray("Videos")==null?0:result.optJSONArray("Videos").length();status.setText((result.optString("Title").isEmpty()?title:result.optString("Title"))+"  ·  "+(rows.isEmpty()&&start==0?(videoCount>0?videoCount+" 个 MV":"暂无音乐"):"已加载 "+offset+" / "+total));
         });}catch(Exception error){runOnUiThread(()->{
@@ -139,12 +147,13 @@ public final class MusicActivity extends TvActivity {
         if (tab.equals("videos") && sortable() && offset < total) playList(false, item);
         else playVideo(item, displayedVideos);
     }
-    private void playVideo(JSONObject item, List<JSONObject> videos) {
+    private void playVideo(JSONObject item, List<JSONObject> videos) {playVideo(this,item,videos);}
+    static void playVideo(Context context,JSONObject item,List<JSONObject> videos) {
         String id = item.optString("Id");
         Map<String, String> queue = PlaybackSelection.musicVideoQueue(item, videos);
         String[] ids = queue.keySet().toArray(new String[0]);
         MusicPlayback.stop();
-        startActivity(new Intent(this, PlayerActivity.class).putExtra("id", id).putExtra("title", item.optString("Name"))
+        context.startActivity(new Intent(context, PlayerActivity.class).putExtra("id", id).putExtra("title", item.optString("Name"))
                 .putExtra("queue", ids).putExtra("musicVideoQueueTitles", queue.values().toArray(new String[0]))
                 .putExtra("queueIndex", Arrays.asList(ids).indexOf(id)).putExtra("resolved", true));
     }

@@ -215,6 +215,79 @@ public class HomeFocusTest {
         }finally{closePosterFixture();}
     }
 
+    @Test public void resumeMenuPaginatesAndKeepsFocusWhenRefreshing()throws Exception{
+        try(Fixture server=new Fixture()){
+            server.respectLimits=true;server.catalogFixture=true;
+            openMenuHomeFixture(server);
+            call("showMenu",new Class<?>[]{});
+            instrumentation.runOnMainSync(()->{
+                View entry=descendants(home.nav).stream().filter(v->v instanceof android.widget.Button&&"继续观看".contentEquals(((android.widget.Button)v).getText())).findFirst().get();
+                entry.requestFocus();entry.performClick();
+            });
+            await(()->posterGrid()!=null&&posterGrid().getChildCount()>0&&!Boolean.TRUE.equals(field(HomeActivity.class,"loadingMore")));
+            TvPreferences preferences=new TvPreferences(home,home.api);
+            for(int size:new int[]{0,1,3,4,2}){
+                instrumentation.runOnMainSync(()->{preferences.setImageSize(size);home.applyImageSizeNow();});
+                await(()->posterGrid().getColumnCount()==expectedAdaptiveColumns(posterGrid(),192,12,size));
+                View cover=((ViewGroup)posterGrid().getChildAt(0)).getChildAt(0);
+                assertEquals(Math.round(cover.getWidth()*9f/16f),cover.getHeight());
+            }
+            int first=posterGrid().getChildCount();assertTrue(first<137);
+            for(int i=0;i<20&&posterGrid().getChildCount()<137;i++){
+                int count=posterGrid().getChildCount();
+                instrumentation.runOnMainSync(()->posterGrid().getChildAt(count-1).requestFocus());
+                await(()->posterGrid().getChildCount()>count&&!Boolean.TRUE.equals(field(HomeActivity.class,"loadingMore")));
+            }
+            assertEquals(137,posterGrid().getChildCount());
+            for(int i=0;i<137;i++)assertEquals("resume-"+i,((JSONObject)posterGrid().getChildAt(i).getTag()).optString("Id"));
+            instrumentation.runOnMainSync(()->posterGrid().getChildAt(120).requestFocus());
+            call("refreshCurrent",new Class<?>[]{});
+            await(()->!Boolean.TRUE.equals(field(HomeActivity.class,"refreshingPosters")));
+            assertSame(posterGrid().getChildAt(120),home.getCurrentFocus());
+            key(KeyEvent.KEYCODE_MENU);await(()->itemMenu()!=null&&itemMenu().isShowing());
+            assertEquals("从继续观看中移除",itemMenu().getListView().getAdapter().getItem(2).toString());
+            key(KeyEvent.KEYCODE_BACK);key(KeyEvent.KEYCODE_BACK);
+            await(()->"home".equals(field(HomeActivity.class,"mode")));
+        }finally{closePosterFixture();}
+    }
+
+    private View searchResult(String name){
+        for(View view:descendants(home.content))if(view instanceof android.widget.TextView&&name.contentEquals(((android.widget.TextView)view).getText()))return view;
+        return null;
+    }
+    @Test public void searchExpandsOnlyAfterFilmsMissAndOpensSongAlbum()throws Exception{
+        try(Fixture server=new Fixture()){
+            server.catalogFixture=true;openMenuHomeFixture(server);
+            call("showSearch",new Class<?>[]{String.class},"  film  ");
+            await(()->searchResult("命中电影")!=null&&searchResult("共 1 项")!=null);
+            assertEquals(2,server.searchPaths.size());
+            instrumentation.runOnMainSync(()->searchResult("演员").performClick());
+            await(()->searchResult("命中演员")!=null);
+            assertEquals(3,server.searchPaths.size());
+            instrumentation.runOnMainSync(()->searchResult("加载更多演员").performClick());
+            await(()->searchResult("第二位演员")!=null);
+            assertEquals("1",android.net.Uri.parse(server.searchPaths.get(3)).getQueryParameter("StartIndex"));
+            server.searchPaths.clear();
+            call("showSearch",new Class<?>[]{String.class},"  周 & A  ");
+            await(()->searchResult("命中演员")!=null&&searchResult("命中歌手")!=null&&searchResult("命中专辑")!=null&&searchResult("命中歌曲")!=null&&searchResult("共 4 项")!=null);
+            assertEquals(7,server.searchPaths.size());
+            for(String path:server.searchPaths)assertEquals("周 & A",android.net.Uri.parse(path).getQueryParameter("SearchTerm"));
+            Instrumentation.ActivityMonitor monitor=instrumentation.addMonitor(MusicActivity.class.getName(),null,false);
+            instrumentation.runOnMainSync(()->{
+                View card=searchResult("命中歌曲");while(!card.isClickable())card=(View)card.getParent();
+                card.performClick();
+            });
+            MusicActivity music=(MusicActivity)instrumentation.waitForMonitorWithTimeout(monitor,5000);
+            instrumentation.removeMonitor(monitor);assertNotNull(music);
+            try{
+                assertEquals("library-7",music.getIntent().getStringExtra("parent"));
+                assertEquals("album-8",music.getIntent().getStringExtra("key"));
+                await(()->music.getCurrentFocus()!=null&&music.getCurrentFocus().getTag() instanceof JSONObject);
+                assertEquals("track-2",((JSONObject)music.getCurrentFocus().getTag()).optString("Id"));
+            }finally{instrumentation.runOnMainSync(music::finish);}
+        }finally{closePosterFixture();}
+    }
+
     @Test public void shortPosterPagesFillViewportAndStationaryBottomFocusKeepsLoading()throws Exception{
         try(Fixture server=new Fixture()){
             server.respectLimits=true;server.listingPageCap=6;
@@ -950,6 +1023,8 @@ public class HomeFocusTest {
         final byte[][] logos=new byte[3][];
         volatile boolean admin,canRefresh,favorite,played,deleted,denyMutation,hiddenResume,browseFeatures,facetArt,failFirstFacet,holdFacet,respectLimits;
         volatile String lastResumePath="";
+        volatile boolean catalogFixture;
+        final List<String> searchPaths=new java.util.concurrent.CopyOnWriteArrayList<>();
         volatile boolean streamMissing,holdStreamImage;
         final java.util.List<String> streamPaths=new java.util.concurrent.CopyOnWriteArrayList<>();
         final java.util.concurrent.CountDownLatch streamImageGate=new java.util.concurrent.CountDownLatch(1);
@@ -1039,6 +1114,35 @@ public class HomeFocusTest {
                 return new JSONObject().put("Items",new JSONArray().put(item)).put("NextCursor",index<19?String.valueOf(index+1):JSONObject.NULL);
             }
             String limitText=android.net.Uri.parse(path).getQueryParameter("Limit");int limit=respectLimits&&limitText!=null?Integer.parseInt(limitText):60;
+            if(catalogFixture){
+                android.net.Uri uri=android.net.Uri.parse(path);
+                if(path.contains("/Items/Resume?")){
+                    int start=Integer.parseInt(uri.getQueryParameter("StartIndex")==null?"0":uri.getQueryParameter("StartIndex"));
+                    JSONArray page=new JSONArray();
+                    for(int i=start;i<Math.min(137,start+limit);i++)page.put(new JSONObject().put("Id","resume-"+i).put("Type","Movie").put("Name","续播 "+i).put("RunTimeTicks",1000).put("UserData",new JSONObject().put("PlaybackPositionTicks",300)));
+                    return new JSONObject().put("Items",page).put("TotalRecordCount",137);
+                }
+                if(path.endsWith("/Music/track-2/Artist"))return new JSONObject().put("LibraryId","library-7");
+                if(path.contains("/Music?")&&"album-8".equals(uri.getQueryParameter("Key"))){
+                    JSONArray songs=new JSONArray();
+                    for(int i=1;i<=2;i++)songs.put(new JSONObject().put("Id","track-"+i).put("Type","Audio").put("Name","曲目 "+i));
+                    return new JSONObject().put("Items",songs).put("TotalRecordCount",2);
+                }
+                if(uri.getQueryParameter("SearchTerm")!=null){
+                    searchPaths.add(path);JSONArray rows=new JSONArray();
+                    String type=uri.getQueryParameter("IncludeItemTypes"),tab=uri.getQueryParameter("Tab");
+                    if("Movie".equals(type)&&"film".equals(uri.getQueryParameter("SearchTerm")))rows.put(new JSONObject().put("Id","item-1").put("Type",type).put("Name","命中电影"));
+                    if("Person".equals(type)&&"film".equals(uri.getQueryParameter("SearchTerm"))){
+                        boolean next="1".equals(uri.getQueryParameter("StartIndex"));
+                        rows.put(new JSONObject().put("Id",next?"person-2":"person-1").put("Type",type).put("Name",next?"第二位演员":"命中演员"));
+                        return new JSONObject().put("Items",rows).put("TotalRecordCount",2);
+                    }
+                    if("Person".equals(type))rows.put(new JSONObject().put("Id","person-1").put("Type",type).put("Name","命中演员"));
+                    if("Audio".equals(type))rows.put(new JSONObject().put("Id","track-2").put("Type",type).put("Name","命中歌曲").put("AlbumKey","album-8"));
+                    if("artists".equals(tab)||"albums".equals(tab))rows.put(new JSONObject().put("Key","group-1").put("Kind",tab).put("Name","artists".equals(tab)?"命中歌手":"命中专辑"));
+                    return new JSONObject().put("Items",rows).put("TotalRecordCount",rows.length());
+                }
+            }
             if(nativeGroups&&path.contains("/Items?ParentId=library-group-7")){
                 JSONArray rows=new JSONArray();for(int i=1;i<=2;i++)rows.put(new JSONObject().put("Id","library-"+i).put("Name",i==1?"分组电影":"分组榜单").put("Type","CollectionFolder").put("CollectionType","movies").put("SourceType",i==1?"path":"filter").put("ParentId","library-group-7"));return new JSONObject().put("Items",rows).put("TotalRecordCount",2);
             }

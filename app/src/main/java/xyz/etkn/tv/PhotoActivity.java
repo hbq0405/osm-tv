@@ -166,6 +166,7 @@ public final class PhotoActivity extends TvActivity {
         stage.addView(mainMenu, menuBounds);
 
         mainMenuItem("首页", () -> openHome("home"));
+        mainMenuItem("继续观看", () -> openHome("resume"));
         mainMenuItem("媒体库", () -> openHome("library"));
         mainMenuItem("音乐", () -> MusicActivity.open(this, "", "recommended", "", "音乐"));
         mainMenuItem("照片", () -> {

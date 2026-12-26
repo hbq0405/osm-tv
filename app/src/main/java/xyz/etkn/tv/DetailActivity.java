@@ -155,7 +155,7 @@ public final class DetailActivity extends TvActivity {
         FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(-2,dp(68),Gravity.TOP|Gravity.CENTER_HORIZONTAL);bounds.topMargin=dp(12);stage.addView(menu,bounds);refreshMainMenu();
     }
     private void refreshMainMenu(){
-        if(menu==null)return;nav.removeAllViews();mainMenuItem("首页",()->openHomeMenu("home"));mainMenuItem("媒体库",()->openHomeMenu("library"));mainMenuItem("收藏",()->openHomeMenu("favorites"));mainMenuItem("搜索",()->openHomeMenu("search"));
+        if(menu==null)return;nav.removeAllViews();mainMenuItem("首页",()->openHomeMenu("home"));mainMenuItem("继续观看",()->openHomeMenu("resume"));mainMenuItem("媒体库",()->openHomeMenu("library"));mainMenuItem("收藏",()->openHomeMenu("favorites"));mainMenuItem("搜索",()->openHomeMenu("search"));
         if(canDiscover)mainMenuItem("影视探索",()->open(DiscoveryActivity.class));mainMenuItem("设置",()->open(SettingsActivity.class));
     }
     private void mainMenuItem(String title,Runnable click){super.nav(title,()->{hideMainMenu();click.run();});}

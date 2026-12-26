@@ -17,7 +17,7 @@ import java.util.List;
 public final class HomeActivity extends TvActivity {
     private String parent="",query="",mode="home";
     private int offset,revision;
-    private int listingLimit;
+    private Button posterRetry;
     private org.json.JSONObject selectedLibrary,selectedGroup;
     private String groupOrigin="home";
     private GridLayout posterGrid;
@@ -114,6 +114,7 @@ public final class HomeActivity extends TvActivity {
     private void handleLaunchIntent(Intent intent){
         if(intent.hasExtra("collection")){try{libraryOrigin="detail";openCollection(new JSONObject(intent.getStringExtra("collection")));}catch(Exception error){loadHome();}}
         else if(intent.hasExtra("facetKind")){try{JSONObject library=new JSONObject().put("Id","facet").put("Name",intent.getStringExtra("facetValue")).put("SourceType","facet");openLibrary(library);libraryOrigin="detail";}catch(Exception error){loadHome();}}
+        else if("resume".equals(intent.getStringExtra("mainMenuTarget")))openResume();
         else {loadHome();String target=intent.getStringExtra("mainMenuTarget");if(target!=null&&!target.isEmpty())homeTimer.postDelayed(()->{if("library".equals(target))loadLibraries();else if("favorites".equals(target))openFavorites();else if("search".equals(target))search();else if("photos".equals(target))PhotoActivity.open(this,"","照片");},120);}
     }
     @Override void nav(String title,Runnable click){super.nav(title,()->{hideMenu();click.run();});}
@@ -121,7 +122,7 @@ public final class HomeActivity extends TvActivity {
     private void hideMenu(){menu.animate().cancel();menu.setTranslationY(-dp(84));menu.setVisibility(View.GONE);homeScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);if(previousFocus==null||!previousFocus.isShown()||!previousFocus.requestFocus())content.requestFocus(View.FOCUS_DOWN);}
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         if(menuTransitionKey!=0&&event.getKeyCode()==menuTransitionKey){if(event.getAction()==KeyEvent.ACTION_UP)menuTransitionKey=0;return true;}
-        if(event.getKeyCode()==KeyEvent.KEYCODE_MENU&&getCurrentFocus()!=null&&(actionItems.containsKey(getCurrentFocus())||"items".equals(mode)&&getCurrentFocus().getTag() instanceof JSONObject)){
+        if(event.getKeyCode()==KeyEvent.KEYCODE_MENU&&getCurrentFocus()!=null&&(actionItems.containsKey(getCurrentFocus())||posterList()&&getCurrentFocus().getTag() instanceof JSONObject)){
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)showItemMenu(getCurrentFocus());
             return true;
         }
@@ -157,16 +158,16 @@ public final class HomeActivity extends TvActivity {
     @Override protected void onPause(){foreground=false;homeTimer.removeCallbacksAndMessages(null);if(homeUpdates!=null){homeUpdates.close();homeUpdates=null;}super.onPause();}
     @Override void appearanceChanged(){if(menu!=null)menu.setBackground(capsuleSurface(TvAppearance.surface(appearanceDark())));if(homeCache!=null&&"home".equals(mode)){TvPreferences prefs=new TvPreferences(this,api);if(prefs.smartCarousel()!=carouselEnabled||prefs.showHomeLibraries()!=showHomeLibraries||hideWatchedSetting()!=hideWatchedLatest)loadHome();}}
     private boolean hideWatchedSetting(){JSONObject playback=TvAppearance.current.optJSONObject("playback_preferences");return playback!=null&&playback.optBoolean("hide_watched_latest");}
-    @Override void imageSizeChanged(){if("home".equals(mode))loadHome();else if("search".equals(mode)||"resume".equals(mode)){offset=0;listingLimit=0;loadItems();}else if("items".equals(mode))refreshPosters();else if("group".equals(mode))refreshLibraryGroup();}
+    @Override void imageSizeChanged(){if("home".equals(mode))loadHome();else if(posterList())refreshPosters();else if("group".equals(mode))refreshLibraryGroup();}
     private int homeShelfLimit(int cardWidthDp){return shelfCapacity(cardWidthDp,12,74)+1;}
     private int posterPageSize(){
         boolean landscape=folderMode||viewMode.equals("landscape");
-        int count=gridCapacity(posterGrid,homeScroll,landscape?9f/16f:1.5f,folderMode?42:landscape?(videoLibrary()?25:0):45,6);
+        int count=gridCapacity(posterGrid,homeScroll,landscape?9f/16f:1.5f,"resume".equals(mode)||folderMode?42:landscape?(videoLibrary()?25:0):45,6);
         return count+posterGrid.getColumnCount();
     }
-    @Override void mediaDeleted(){if("items".equals(mode))refreshPosters();else if("home".equals(mode))refreshHome();else loadItems();}
+    @Override void mediaDeleted(){if(posterList())refreshPosters();else if("search".equals(mode))showSearch(query);else refreshCurrent();}
     @Override void metadataRefreshed(){super.metadataRefreshed();refreshCurrent();}
-    private void refreshCurrent(){if("group".equals(mode)){refreshLibraryGroup();return;}if("items".equals(mode))refreshPosters();else if("resume".equals(mode))loadItems();else refreshHome();}
+    private void refreshCurrent(){if("group".equals(mode)){refreshLibraryGroup();return;}if(posterList())refreshPosters();else refreshHome();}
     private void refreshHome(){if(!"home".equals(mode))return;for(Runnable reload:new java.util.ArrayList<>(homeReloads.values()))reload.run();}
     private void homeRequest(String path,int request,java.util.function.Consumer<JSONObject> done){
         if(request!=revision||pendingShelves.contains(path))return;
@@ -185,7 +186,7 @@ public final class HomeActivity extends TvActivity {
         ImageView avatar=new ImageView(this);avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);Images.rounded(avatar,dp(19));
         FrameLayout.LayoutParams image=new FrameLayout.LayoutParams(dp(38),dp(38),Gravity.CENTER);account.addView(avatar,image);
         LinearLayout.LayoutParams face=new LinearLayout.LayoutParams(dp(52),dp(44));face.setMargins(0,0,dp(8),0);nav.addView(account,face);account.setOnClickListener(view->{hideMenu();showAccounts();});loadAvatar(avatar);
-        nav("首页",this::loadHome);nav("媒体库",this::loadLibraries);nav("音乐",()->MusicActivity.open(this,"","recommended","","音乐"));nav("照片",()->PhotoActivity.open(this,"","照片"));nav("收藏",this::openFavorites);nav("搜索",this::search);if(canDiscover)nav("影视探索",()->open(DiscoveryActivity.class));nav("设置",()->open(SettingsActivity.class));
+        nav("首页",this::loadHome);nav("继续观看",this::openResume);nav("媒体库",this::loadLibraries);nav("音乐",()->MusicActivity.open(this,"","recommended","","音乐"));nav("照片",()->PhotoActivity.open(this,"","照片"));nav("收藏",this::openFavorites);nav("搜索",this::search);if(canDiscover)nav("影视探索",()->open(DiscoveryActivity.class));nav("设置",()->open(SettingsActivity.class));
     }
     private void loadHome(){
         mode="home";selectedGroup=null;selectedLibrary=null;posterGrid=null;loadingMore=false;int request=++revision;homeReloads.clear();renderedShelves.clear();pendingShelves.clear();content.removeAllViews();content.setPadding(0,0,0,dp(24));homeScroll.scrollTo(0,0);status.setText("");
@@ -354,8 +355,24 @@ public final class HomeActivity extends TvActivity {
         initialFocusChosen=true;for(View card:homeCards)card.setFocusable(true);homeBackdrop.actionView().setFocusable(true);
         View target=libraryCards.get(pendingLibraryFocus);pendingLibraryFocus="";if(target==null)target=resumeFirst!=null?resumeFirst:libraryFirst;if(target!=null)target.requestFocus();else content.requestFocus(View.FOCUS_DOWN);
     }
-    private void search(){EditText field=input("搜索片库",false);new AlertDialog.Builder(this).setTitle("搜索片库").setView(field).setPositiveButton("搜索",(dialog,which)->{query=field.getText().toString();parent="";selectedLibrary=null;offset=0;listingLimit=0;mode="search";loadItems();}).setNegativeButton("取消",null).show();}
-    private void openLibrary(JSONObject item){if("music".equals(item.optString("CollectionType"))){MusicActivity.open(this,item.optString("Id"),"recommended","",item.optString("Name"));return;}if("photos".equals(item.optString("CollectionType"))){PhotoActivity.open(this,item.optString("Id"),item.optString("Name"));return;}if("group".equals(item.optString("SourceType"))){groupOrigin=mode;selectedGroup=item;loadLibraryGroup();return;}libraryOrigin=mode;selectedLibrary=item;activeCollection=null;folderMode=false;folderId="";folderTitle="";folderTrail.clear();restorePosterId="";restorePosterCount=0;parent=item.optString("Id");TvPreferences prefs=new TvPreferences(this,api);String[] sorting=prefs.librarySort(parent);sortBy=sorting[0];sortOrder=sorting[1];viewMode=prefs.libraryView(parent);playMode=prefs.libraryPlayMode(parent);folderMode=physicalLibrary()&&prefs.libraryFolders(parent);typeFilter="";typeKind="";favoriteOnly=false;mode="items";offset=0;loadItems();}
+    private void search(){
+        EditText field=input("搜索影视、演员或音乐",false);
+        if("search".equals(mode)){field.setText(query);field.selectAll();}
+        AlertDialog dialog=dialogBuilder().setTitle("搜索片库").setView(field)
+            .setPositiveButton("搜索",(choice,which)->showSearch(field.getText().toString()))
+            .setNegativeButton("取消",null).create();
+        dialog.show();themeDialog(dialog);
+    }
+    private void showSearch(String term){
+        if(term.trim().isEmpty()){showAppNotice("请输入搜索内容",2000);return;}
+        query=term.trim();mode="search";parent="";selectedLibrary=null;activeCollection=null;posterGrid=null;
+        stopCarousel();homeBackdrop.clear();homeScroll.scrollTo(0,0);
+        int request=++revision;
+        content.removeAllViews();content.setPadding(dp(28),dp(24),dp(28),dp(32));
+        status.setText("");
+        new CatalogSearch(this,query,()->request==revision,()->canDiscover,area->beginRemoteSearch(request,area));
+    }
+    private void openLibrary(JSONObject item){if("music".equals(item.optString("CollectionType"))){MusicActivity.open(this,item.optString("Id"),"recommended","",item.optString("Name"));return;}if("photos".equals(item.optString("CollectionType"))){PhotoActivity.open(this,item.optString("Id"),item.optString("Name"));return;}if("group".equals(item.optString("SourceType"))){groupOrigin=mode;selectedGroup=item;loadLibraryGroup();return;}libraryOrigin=mode;selectedLibrary=item;activeCollection=null;folderMode=false;folderId="";folderTitle="";folderTrail.clear();restorePosterId="";restorePosterCount=0;parent=item.optString("Id");TvPreferences prefs=new TvPreferences(this,api);String[] sorting=prefs.librarySort(parent);sortBy=sorting[0];sortOrder=sorting[1];viewMode=prefs.libraryView(parent);playMode=prefs.libraryPlayMode(parent);folderMode=physicalLibrary()&&prefs.libraryFolders(parent);typeFilter="";typeKind="";favoriteOnly=false;mode="items";offset=0;stopCarousel();loadPosterPage(true);}
     private void loadLibraries(){mode="library";selectedGroup=null;selectedLibrary=null;posterGrid=null;hasMore=false;loadingMore=false;stopCarousel();homeBackdrop.clear();libraryCards.clear();homeScroll.scrollTo(0,0);int request=++revision;status.setText("正在读取媒体库…");async(()->api.get(api.userPath()+"/Views"),result->{if(request!=revision)return;content.removeAllViews();content.setPadding(dp(28),dp(24),dp(28),dp(18));List<JSONObject> items=EtknApi.rows(result);status.setText(items.isEmpty()?"暂无可访问媒体库":"选择媒体库");GridLayout grid=grid(content,192,12,56);for(JSONObject item:items){View card=mediaCard(grid,item,()->openLibrary(item));libraryCards.put(item.optString("Id"),card);}View target=libraryCards.get(pendingLibraryFocus);pendingLibraryFocus="";if(target==null&&grid.getChildCount()>0)target=grid.getChildAt(0);if(target!=null)target.requestFocus();});}
     private void refreshLibraryGroup(){
         View focused=getCurrentFocus();for(java.util.Map.Entry<String,View> entry:libraryCards.entrySet())if(entry.getValue()==focused){pendingLibraryFocus=entry.getKey();break;}loadLibraryGroup();
@@ -372,29 +389,24 @@ public final class HomeActivity extends TvActivity {
             View target=libraryCards.get(pendingLibraryFocus);pendingLibraryFocus="";if(target==null&&grid.getChildCount()>0)target=grid.getChildAt(0);if(target!=null)target.requestFocus();
         });
     }
-    private void loadItems(){
+    private boolean posterList(){return "items".equals(mode)||"resume".equals(mode);}
+    private void openResume(){
         stopCarousel();
-        if("items".equals(mode)){loadPosterPage(true);return;}
-        homeBackdrop.clear();int request=++revision;status.setText("正在加载…");homeScroll.scrollTo(0,0);
-        content.removeAllViews();content.setPadding(dp(28),dp(24),dp(28),dp(18));GridLayout grid=grid();
-        afterLayout(grid,()->{
-            if(request!=revision)return;
-            if(offset==0||listingLimit==0)listingLimit=gridCapacity(grid,homeScroll,1.5f,46,5)+grid.getColumnCount();
-            int limit=listingLimit,start=offset;
-            String path=mode.equals("resume")?api.userPath()+"/Items/Resume?Limit="+limit:api.userPath()+"/Items?Recursive=true&IncludeItemTypes=Movie,Series&Limit="+limit+"&StartIndex="+start+"&SortBy=SortName&Fields=PrimaryImageAspectRatio,Overview"+(parent.isEmpty()?"":"&ParentId="+EtknApi.encode(parent))+(mode.equals("search")?"&SearchTerm="+EtknApi.encode(query):"");
-            async(()->api.get(path),result->{if(request!=revision)return;List<JSONObject> items=EtknApi.rows(result);int total=result.optInt("TotalRecordCount",items.size());status.setText(items.isEmpty()?"暂无影片":"共 "+total+" 项  ·  第 "+(start/limit+1)+" 页");for(JSONObject item:items)mediaCard(grid,item,()->{if(mode.equals("resume"))resumePlayback(item);else detail(item);});LinearLayout pages=row();if(start>0)pages.addView(button("上一页",()->{offset=Math.max(0,start-limit);loadItems();}));if(!mode.equals("resume")&&start+items.size()<total)pages.addView(button("下一页",()->{offset=start+items.size();loadItems();}));content.addView(pages);if(mode.equals("search")&&canDiscover&&!query.trim().isEmpty()){if(start==0&&total==0)beginRemoteSearch(request);else content.addView(button("搜索更多影视",()->beginRemoteSearch(request)));}});
-        });
+        mode="resume";selectedLibrary=null;activeCollection=null;folderMode=false;viewMode="landscape";
+        restorePosterCount=0;restorePosterId="";status.setText("");
+        loadPosterPage(true);
     }
-    private void beginRemoteSearch(int request){
+    private void beginRemoteSearch(int request,LinearLayout area){
         if(request!=revision||!mode.equals("search")||!canDiscover)return;
-        if(remoteSearchGrid!=null&&remoteSearchGrid.getParent()==content)return;
+        if(remoteSearchGrid!=null&&remoteSearchGrid.getParent()==area)return;
+        area.removeAllViews();
         remoteSearch=new DiscoverySearch();remoteSearchKind="all";remoteSearchLoading=false;remoteSearchDisplayed.clear();
-        content.addView(text("TMDb 影视结果 · "+query,18,TEXT));
+        area.addView(text("TMDb 影视结果 · "+query,18,TEXT));
         LinearLayout types=row();for(String[] option:new String[][]{{"all","全部"},{"movie","电影"},{"series","剧集"}})types.addView(button(option[1],()->{
             remoteSearchKind=option[0];remoteSearchGrid.removeAllViews();remoteSearchDisplayed.clear();renderRemoteSearch();
             if(remoteSearch.items(remoteSearchKind).isEmpty()&&remoteSearch.hasMore(remoteSearchKind))loadRemoteSearch(request);
-        }));content.addView(types);
-        remoteSearchGrid=grid(content,132,6,46);remoteSearchMore=button("加载更多影视",()->loadRemoteSearch(request));content.addView(remoteSearchMore);
+        }));area.addView(types);
+        remoteSearchGrid=grid(area,132,6,46);remoteSearchMore=button("加载更多影视",()->loadRemoteSearch(request));area.addView(remoteSearchMore);
         loadRemoteSearch(request);
     }
     private void renderRemoteSearch(){
@@ -410,23 +422,25 @@ public final class HomeActivity extends TvActivity {
         remoteSearchLoading=true;remoteSearchMore.setEnabled(false);status.setText("库内搜索已完成，正在搜索 TMDb 电影和剧集…");
         final DiscoverySearch search=remoteSearch;final String term=query,type=remoteSearchKind;
         async(()->{try{return api.post("/api/tv/discover/search",search.request(term,type,false));}catch(EtknApi.AuthException error){throw error;}catch(Exception error){return new JSONObject().put("_loadError",true);}},result->{
-            if(request!=revision||remoteSearch!=search||!mode.equals("search"))return;remoteSearchLoading=false;
+            if(request!=revision||remoteSearch!=search||!remoteSearchGrid.isAttachedToWindow()||!mode.equals("search"))return;remoteSearchLoading=false;
             if(result.has("_loadError")){status.setText("TMDb 搜索失败，请重试");remoteSearchMore.setText("重试搜索");remoteSearchMore.setEnabled(true);return;}
             search.accept(result);renderRemoteSearch();
             if(search.items(remoteSearchKind).isEmpty()&&search.hasMore(remoteSearchKind)&&search.error(remoteSearchKind).isEmpty())loadRemoteSearch(request);
         });
     }
     private void maybeLoadPosterPage(){
-        if(!"items".equals(mode)||posterGrid==null||posterGrid.getChildCount()==0||!hasMore||loadingMore||refreshingPosters||menu.getVisibility()==View.VISIBLE)return;
+        if(!posterList()||posterGrid==null||posterGrid.getChildCount()==0||!hasMore||loadingMore||refreshingPosters||posterRetry.getVisibility()==View.VISIBLE||menu.getVisibility()==View.VISIBLE)return;
         if(posterGrid.isLayoutRequested()){int request=revision;afterLayout(posterGrid,()->{if(request==revision)maybeLoadPosterPage();});return;}
         int focused=posterGrid.indexOfChild(getCurrentFocus()),columns=Math.max(1,posterGrid.getColumnCount());
         boolean lastRow=focused>=0&&focused/columns==(posterGrid.getChildCount()-1)/columns;
         if(lastRow||homeScroll.getScrollY()+homeScroll.getHeight()>=content.getHeight()-prefetchDistance(posterGrid))loadPosterPage(false);
     }
     private void loadPosterPage(boolean reset){
-        if(selectedLibrary==null&&activeCollection==null)return;
+        boolean resume="resume".equals(mode);
+        if(!resume&&selectedLibrary==null&&activeCollection==null)return;
         if(reset){offset=0;posterGrid=null;loadingMore=false;refreshingPosters=false;pendingPosterRefresh=false;hasMore=true;++revision;content.removeAllViews();content.setPadding(dp(28),dp(20),dp(28),dp(24));homeScroll.scrollTo(0,0);homeBackdrop.clear();
-            LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);LinearLayout labels=column();TextView name=text(activeCollection!=null?activeCollection.optString("Name","合集"):folderMode&&!folderTitle.isEmpty()?folderTitle:selectedLibrary.optString("Name","媒体库"),22,TEXT);name.setTypeface(null,android.graphics.Typeface.BOLD);labels.addView(name);libraryMeta=text("正在读取媒体项…",13,MUTED);labels.addView(libraryMeta);heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);LinearLayout labels=column();TextView name=text(resume?"继续观看":activeCollection!=null?activeCollection.optString("Name","合集"):folderMode&&!folderTitle.isEmpty()?folderTitle:selectedLibrary.optString("Name","媒体库"),22,TEXT);name.setTypeface(null,android.graphics.Typeface.BOLD);labels.addView(name);libraryMeta=text("正在读取媒体项…",13,MUTED);labels.addView(libraryMeta);heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            if(!resume){
             LinearLayout actions=row();
             playModeButton=button("播放 ▾",this::choosePlayMode);
             if(!collectionLibrary())actions.addView(playModeButton);
@@ -439,19 +453,55 @@ public final class HomeActivity extends TvActivity {
             if(physicalLibrary())actions.addView(button(folderMode?"文件夹 · 已开启":"文件夹",this::toggleFolders));
             if(!folderMode&&!collectionLibrary())actions.addView(button(sortLabel(),this::chooseSort));
             HorizontalScrollView actionScroll=new FocusScroll.Row(this);actionScroll.setHorizontalScrollBarEnabled(false);actionScroll.addView(actions);heading.addView(actionScroll);
+            }
             content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
             posterGrid=new GridLayout(this);posterGrid.setClipChildren(false);posterGrid.setClipToPadding(false);posterGrid.setPadding(dp(FocusScroll.MARGIN_DP),dp(FocusScroll.MARGIN_DP),dp(FocusScroll.MARGIN_DP),dp(FocusScroll.MARGIN_DP));int initialWidth=folderMode||viewMode.equals("landscape")?192:132,initialGap=folderMode||viewMode.equals("landscape")?12:6;watchGridColumns(posterGrid,initialWidth,initialGap,56+2*FocusScroll.MARGIN_DP);LinearLayout.LayoutParams gridSpace=new LinearLayout.LayoutParams(-1,-2);gridSpace.topMargin=dp(14);content.addView(posterGrid,gridSpace);posterStatus=text("",13,MUTED);posterStatus.setGravity(Gravity.CENTER);content.addView(posterStatus,new LinearLayout.LayoutParams(-1,dp(38)));
+            posterRetry=button("重试加载",()->loadPosterPage(false));posterRetry.setVisibility(View.GONE);content.addView(posterRetry);
             int request=revision;afterLayout(posterGrid,()->{if(request==revision)loadPosterPage(false);});return;
         }
         if(loadingMore||refreshingPosters||posterGrid==null||!hasMore)return;
         loadingMore=true;int request=revision;int start=offset;
         String path=posterQuery(posterPageSize(),start);
         posterStatus.setText("正在加载…");
-        async(()->{try{return api.get(path);}catch(EtknApi.AuthException error){throw error;}catch(Exception error){return new JSONObject().put("_loadError",error.getMessage()==null?"加载失败":error.getMessage());}},result->{if(request!=revision)return;loadingMore=false;if(result.has("_loadError")){posterStatus.setText(result.optString("_loadError"));return;}List<JSONObject> items=EtknApi.rows(result);int total=result.optInt("TotalRecordCount",start+items.size());episodeCountMode=result.optString("EpisodeCountMode",episodeCountMode);offset=start+items.size();hasMore=!items.isEmpty()&&offset<total;libraryMeta.setText(libraryMetaLabel(total));for(JSONObject item:items)addPoster(item);updatePosterViewButton();posterStatus.setText(offset<total?"已加载 "+offset+" / "+total:"共 "+total+" 项");if(restorePosterCount>0){if(offset<Math.min(restorePosterCount,total)&&hasMore){loadPosterPage(false);return;}restorePosterPosition(request);}else if(start==0&&!items.isEmpty()){View first=posterGrid.getChildAt(0);homeScroll.post(()->{if(request==revision&&first.getParent()==posterGrid&&menu.getVisibility()!=View.VISIBLE){first.requestFocus();homeScroll.scrollTo(0,0);}});}else if(items.isEmpty()&&start==0)posterStatus.setText("暂无媒体项");if(pendingPosterRefresh)refreshPosters();afterLayout(posterGrid,()->{if(request==revision)maybeLoadPosterPage();});});
+        async(()->{
+            try{return api.get(path);}
+            catch(EtknApi.AuthException error){throw error;}
+            catch(Exception error){return new JSONObject().put("_loadError","加载失败，请重试");}
+        },result->{
+            if(request!=revision)return;
+            loadingMore=false;
+            if(result.has("_loadError")){
+                posterStatus.setText(result.optString("_loadError"));posterRetry.setVisibility(View.VISIBLE);
+                if(start==0&&menu.getVisibility()!=View.VISIBLE)posterRetry.requestFocus();
+                return;
+            }
+            boolean retryFocused=posterRetry.hasFocus();posterRetry.setVisibility(View.GONE);
+            List<JSONObject> items=EtknApi.rows(result);
+            int total=result.optInt("TotalRecordCount",start+items.size());
+            episodeCountMode=result.optString("EpisodeCountMode",episodeCountMode);
+            offset=start+items.size();hasMore=!items.isEmpty()&&offset<total;
+            for(JSONObject item:items)addPoster(item);
+            updatePosterSummary(total);
+            if(restorePosterCount>0){
+                if(offset<Math.min(restorePosterCount,total)&&hasMore){loadPosterPage(false);return;}
+                restorePosterPosition(request);
+            }else if((start==0||retryFocused)&&!items.isEmpty()){
+                View first=posterGrid.getChildAt(start);
+                homeScroll.post(()->{if(request==revision&&first.getParent()==posterGrid&&menu.getVisibility()!=View.VISIBLE){first.requestFocus();if(start==0)homeScroll.scrollTo(0,0);}});
+            }
+            if(pendingPosterRefresh)refreshPosters();
+            afterLayout(posterGrid,()->{if(request==revision)maybeLoadPosterPage();});
+        });
+    }
+    private void updatePosterSummary(int total){
+        boolean resume="resume".equals(mode);
+        if(!resume)updatePosterViewButton();
+        libraryMeta.setText(resume?"共 "+total+" 项":libraryMetaLabel(total));
+        posterStatus.setText(offset==0?(resume?"暂无可继续观看的内容":"暂无媒体项"):offset<total?"已加载 "+offset+" / "+total:"共 "+total+" 项");
     }
     private void addPoster(JSONObject item){
         boolean folder="Folder".equals(item.optString("Type"));
-        View card=folder?folderCard(item):posterCard(posterGrid,item,()->{if("BoxSet".equals(item.optString("Type"))){rememberCollectionPosition(item);openCollection(item);}else detail(item);},episodeCountMode,viewMode.equals("landscape"),videoLibrary());card.setTag(item);
+        View card="resume".equals(mode)?mediaCard(posterGrid,item,()->resumePlayback(item),true,true,null):folder?folderCard(item):posterCard(posterGrid,item,()->{if("BoxSet".equals(item.optString("Type"))){rememberCollectionPosition(item);openCollection(item);}else detail(item);},episodeCountMode,viewMode.equals("landscape"),videoLibrary());card.setTag(item);
         card.setOnLongClickListener(view->{showItemMenu(view);return true;});
     }
     private void updatePosterViewButton(){
@@ -480,20 +530,21 @@ public final class HomeActivity extends TvActivity {
     private boolean collectionLibrary(){return activeCollection==null&&selectedLibrary!=null&&"boxsets".equals(selectedLibrary.optString("CollectionType"));}
     private boolean videoLibrary(){return selectedLibrary!=null&&"homevideos".equals(selectedLibrary.optString("CollectionType"));}
     private void refreshPosters(){
-        if(!"items".equals(mode)||posterGrid==null)return;
+        if(!posterList()||posterGrid==null)return;
         if(loadingMore||refreshingPosters){pendingPosterRefresh=true;return;}
         refreshingPosters=true;pendingPosterRefresh=false;int request=revision,generation=homeGeneration;
         int limit=posterPageSize(),wanted=Math.max(limit,offset);
         java.util.List<String> paths=new java.util.ArrayList<>();for(int start=0;start<wanted;start+=limit)paths.add(posterQuery(Math.min(limit,wanted-start),start));
         async(()->{try{org.json.JSONArray rows=new org.json.JSONArray();JSONObject page=new JSONObject();for(String path:paths){int remaining=wanted-rows.length();if(remaining<=0)break;int count=Math.min(limit,remaining);page=api.get(path);List<JSONObject> batch=EtknApi.rows(page);for(int i=0;i<Math.min(count,batch.size());i++)rows.put(batch.get(i));if(batch.size()<count||rows.length()>=page.optInt("TotalRecordCount",Integer.MAX_VALUE))break;}return page.put("Items",rows);}
             catch(EtknApi.AuthException error){throw error;}catch(Exception error){return new JSONObject().put("_loadError",error.getMessage());}},result->{
-            if(request!=revision||!"items".equals(mode))return;refreshingPosters=false;
+            if(request!=revision||!posterList())return;refreshingPosters=false;
             if(!result.has("_loadError")){
                 View focused=getCurrentFocus();int index=posterGrid.indexOfChild(focused),y=homeScroll.getScrollY();String id=focused!=null&&focused.getTag() instanceof JSONObject?((JSONObject)focused.getTag()).optString("Id"):"";
                 List<JSONObject> rows=EtknApi.rows(result);int total=result.optInt("TotalRecordCount",rows.size());episodeCountMode=result.optString("EpisodeCountMode",episodeCountMode);
                 java.util.Map<String,View> previous=new java.util.HashMap<>();for(int i=0;i<posterGrid.getChildCount();i++){View card=posterGrid.getChildAt(i);previous.put(((JSONObject)card.getTag()).optString("Id"),card);}posterGrid.removeAllViews();View target=null;
                 for(JSONObject row:rows){View old=previous.get(row.optString("Id"));if(old!=null&&old.getTag().toString().equals(row.toString()))posterGrid.addView(old);else addPoster(row);View card=posterGrid.getChildAt(posterGrid.getChildCount()-1);if(id.equals(row.optString("Id")))target=card;}
-                updatePosterViewButton();offset=rows.size();hasMore=offset<total;libraryMeta.setText(libraryMetaLabel(total));posterStatus.setText(offset<total?"已加载 "+offset+" / "+total:"共 "+total+" 项");
+                offset=rows.size();hasMore=offset>0&&offset<total;updatePosterSummary(total);
+                posterRetry.setVisibility(View.GONE);
                 if(target==null&&index>=0&&posterGrid.getChildCount()>0)target=posterGrid.getChildAt(Math.min(index,posterGrid.getChildCount()-1));if(target!=null)target.requestFocus();
                 if(index>=0&&posterGrid.getChildCount()==0)content.requestFocus(View.FOCUS_UP);homeScroll.scrollTo(0,y);
             }
@@ -548,6 +599,7 @@ public final class HomeActivity extends TvActivity {
     }
     @Override protected void onDestroy(){stopCarousel();if(itemMenu!=null)itemMenu.dismiss();super.onDestroy();}
     private String posterQuery(int limit,int start){
+        if("resume".equals(mode))return api.userPath()+"/Items/Resume?Limit="+limit+"&StartIndex="+start+"&Fields=Overview,PrimaryImageAspectRatio";
         if(folderMode)return folderQuery(limit,start,false);
         if(selectedLibrary!=null&&"favorites".equals(selectedLibrary.optString("SourceType")))return api.userPath()+"/Browse?Filters=IsFavorite&Limit="+limit+"&StartIndex="+start+"&SortBy="+EtknApi.encode(sortBy)+"&SortOrder="+sortOrder;
         if(selectedLibrary!=null&&"facet".equals(selectedLibrary.optString("SourceType")))return api.userPath()+"/Browse?Limit="+limit+"&StartIndex="+start+"&SortBy="+EtknApi.encode(sortBy)+"&SortOrder="+sortOrder+"&ParentId="+EtknApi.encode(getIntent().hasExtra("facetParent")?getIntent().getStringExtra("facetParent"):"")+"&"+getIntent().getStringExtra("facetKind")+"="+EtknApi.encode(getIntent().getStringExtra("facetValue"));
