@@ -1,7 +1,6 @@
 package xyz.etkn.tv;
 
 import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -30,9 +29,10 @@ final class AppearanceBackground extends FrameLayout {
                 post(()->{if(request==ticket&&!host.isDestroyed())image.setImageBitmap(result);else result.recycle();});
             });return;
         }
-        Images.thumbnail(host.api,host.api.server+path,loader,1920,1080,success->{
-            if(request!=ticket||!success||!(loader.getDrawable() instanceof BitmapDrawable))return;
-            Bitmap source=((BitmapDrawable)loader.getDrawable()).getBitmap();
+        Images.staticThumbnail(host.api,host.api.server+path,loader,1920,1080,success->{
+            if(request!=ticket||!success)return;
+            Bitmap source=Images.bitmapOf(loader.getDrawable());
+            if(source==null)return;
             TvActivity.IO.execute(()->{Bitmap result=BackdropBlur.create(source,blur);post(()->{if(request==ticket&&!host.isDestroyed())image.setImageBitmap(result);});});
         });
     }

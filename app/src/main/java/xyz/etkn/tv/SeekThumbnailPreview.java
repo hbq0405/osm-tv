@@ -79,7 +79,7 @@ final class SeekThumbnailPreview {
         imageLoading=true;int revision=generation;
         imageKey=key;
         String url=api.server+"/api/tv/Items/"+EtknApi.encode(item)+"/PreviewThumbnails/"+frame.optInt("Index")+"?MediaSourceId="+EtknApi.encode(source)+"&tag="+EtknApi.encode(key);
-        Images.thumbnail(api,url,image,320,(int)Math.round(320/aspect),loaded->{
+        Images.staticThumbnail(api,url,image,320,(int)Math.round(320/aspect),loaded->{
             if(closed||revision!=generation||!TvAppearance.sameSession(api,user))return;
             imageLoading=false;
             JSONObject current=frameAt(manifest.optJSONArray("Thumbnails"),target);

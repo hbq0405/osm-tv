@@ -2,7 +2,6 @@ package xyz.etkn.tv;
 
 import android.graphics.Color;
 import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
@@ -74,7 +73,9 @@ final class FocusBackdrop extends FrameLayout {
     void resumeFocused(boolean focused){boolean changed=resumeFocused!=focused;if(changed)cancelTransition(true);resumeFocused=focused;boolean showInfo=focused&&visibleShowDetails&&(!changed||!pendingContent);information.setVisibility(showInfo?VISIBLE:GONE);action.setVisibility(actionVisible&&showInfo?VISIBLE:GONE);if(changed){animate().cancel();animate().alpha(focused?1f:0f).setDuration(TRANSITION_MS).start();}displayImage(false);}
     private void imageLoaded(int serial){
         if(serial!=contentSerial)return;
-        sharp=((BitmapDrawable)imageLoader.getDrawable()).getBitmap();displayImage(true);
+        sharp=Images.bitmapOf(imageLoader.getDrawable());
+        if(sharp==null){imageUnavailable(serial);return;}
+        displayImage(true);
     }
     private void imageUnavailable(int serial){if(serial!=contentSerial)return;sharp=null;render(null,false,true);}
     private void displayImage(boolean transition){render(sharp,transition&&resumeFocused,sharp!=null);}

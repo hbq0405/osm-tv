@@ -640,7 +640,7 @@ public final class DetailActivity extends TvActivity {
     }
     private void updatePreview(JSONObject episode){
         previewEpisode=episode;updatePreviewText(episode);
-        episodeImage.setImageDrawable(null);Images.load(api,api.artwork(episode,"Primary",640),episodeImage);
+        Images.clear(episodeImage);Images.load(api,api.artwork(episode,"Primary",640),episodeImage);
     }
     private void updatePreviewText(JSONObject episode){episodeTitle.setText(DetailPresentation.episodeNumber(episode)+"  ·  "+EtknApi.title(episode)+(DetailPresentation.placeholder(episode)?"\n播出："+DetailPresentation.airDate(episode):""));episodeOverview.setText(episode.optString("Overview").isEmpty()?"暂无分集简介":episode.optString("Overview"));}
     private void renderChapters(){renderChapters(item);}
