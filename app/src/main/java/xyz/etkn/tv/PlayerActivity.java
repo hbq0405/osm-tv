@@ -49,7 +49,9 @@ public final class PlayerActivity extends TvActivity {
     private JSONObject transcodeSource;
     private String transcodeSession="";
     private int assistanceRevision;
-    private boolean assistancePending,bitrateAttempted,audioAssistAttempted,autoTranscodeNoticePending;
+    private boolean assistancePending,bitrateAttempted,audioAssistAttempted,autoTranscodeNoticePending,manualOriginalOverride;
+    private TranscodeChoice.WanAutoPlan activeWanAutoPlan;
+    private String autoTranscodeNoticeText="已自动转码";
     private Button danmakuPanelToggle;
     private boolean danmakuSaving;
     private int danmakuRevision;
@@ -122,13 +124,14 @@ public final class PlayerActivity extends TvActivity {
         else if(android.os.SystemClock.elapsedRealtime()-videoReadySince>=3000&&!assistancePending&&!videoAssistAttempted){videoAssistAttempted=true;if(transcodeSource==null)requestAssistance("no_first_frame");else{message("转码后仍未输出画面，请选择更低质量或其他版本");showControls();}}
         long now=android.os.SystemClock.elapsedRealtime();
         directLinkRetry.onPlaybackTick(now,state==Player.STATE_READY&&player.isPlaying());
-        if(!assistancePending&&!bitrateAttempted&&transcodeSource==null&&TranscodeChoice.required(source,new TvPreferences(PlayerActivity.this,api).bitrateLimit())&&now-sourceStartedAt>=1000){requestAssistance("user_bitrate");}
-        if(playbackNetwork!=null&&!assistancePending&&!assistanceDisabled&&new TvPreferences(PlayerActivity.this,api).bitrateLimit()==0){
+        int quality=effectiveQualitySelection();
+        if(!assistancePending&&!bitrateAttempted&&transcodeSource==null&&TranscodeChoice.required(source,quality)&&now-sourceStartedAt>=1000){requestAssistance("user_bitrate");}
+        if(playbackNetwork!=null&&!assistancePending&&!assistanceDisabled&&quality==TranscodeChoice.AUTO){
             int target=playbackNetwork.target(now,now>=networkRetryAfter&&videoFrameSeen&&player.getPlayWhenReady()&&pendingSeekPosition<0,
                     state==Player.STATE_BUFFERING,player.getTotalBufferedDuration(),TranscodeChoice.bitrate(source),playbackSpeed);
             if(target>0){automaticNetworkBitrate=target;networkRetryAfter=now+20000;requestAssistance("network_limit");}
         }
-        if(now-lastPlaybackDiagnostic>=5000){lastPlaybackDiagnostic=now;playbackTiming.event("playback_health","state="+state+" position_ms="+player.getCurrentPosition()+" buffered_ms="+player.getTotalBufferedDuration()+" loading="+player.isLoading()+" first_frame="+videoFrameSeen+" pending="+assistancePending+" transcoded="+(transcodeSource!=null)+" quality="+new TvPreferences(PlayerActivity.this,api).bitrateLimit());}
+        if(now-lastPlaybackDiagnostic>=5000){lastPlaybackDiagnostic=now;playbackTiming.event("playback_health","state="+state+" position_ms="+player.getCurrentPosition()+" buffered_ms="+player.getTotalBufferedDuration()+" loading="+player.isLoading()+" first_frame="+videoFrameSeen+" pending="+assistancePending+" transcoded="+(transcodeSource!=null)+" quality="+quality);}
         updateVideoInfo();if(danmaku!=null)danmaku.tick();if(episodePanel!=null&&episodePanel.isShown())episodePanel.updateCurrent(player);timer.postDelayed(this,1000);
     }};
 
@@ -137,6 +140,7 @@ public final class PlayerActivity extends TvActivity {
         audioIndex=state==null?getIntent().getIntExtra("audioIndex",PlaybackSelection.AUTO):state.getInt("audioIndex",PlaybackSelection.AUTO);subtitleIndex=state==null?getIntent().getIntExtra("subtitleIndex",PlaybackSelection.AUTO):state.getInt("subtitleIndex",PlaybackSelection.AUTO);
         playbackSpeed=state==null?getIntent().getFloatExtra("speed",1f):state.getFloat("speed",1f);
         if (state != null && state.containsKey("musicVideoAudio")) musicVideoAudioOverride = state.getBoolean("musicVideoAudio");
+        manualOriginalOverride=state!=null&&state.getBoolean("manualOriginalOverride");
         softwareVideo=state!=null&&state.getBoolean("softwareVideo");hardwareSurfaceRetry=state!=null&&state.getBoolean("hardwareSurfaceRetry");
         softwareAudio=state==null||state.getBoolean("softwareAudio",true);enhancedSubtitles=state==null||state.getBoolean("enhancedSubtitles",true);
         playWhenReady=state==null||state.getBoolean("playWhenReady",true);skipMode=new TvPreferences(this,api).skipMode();subtitleSize=new TvPreferences(this,api).subtitleSize();
@@ -330,16 +334,24 @@ public final class PlayerActivity extends TvActivity {
     private void chooseVersion(){
         if(info==null)return;JSONArray sources=info.optJSONArray("MediaSources");if(sources==null||sources.length()==0)return;
         String[] labels=new String[sources.length()];for(int i=0;i<labels.length;i++)labels[i]=PlaybackSelection.sourceLabel(sources.optJSONObject(i),i);
-        hideLoading();PlayerChoiceDialog.create(this,"选择播放版本",labels,selected,(dialog,index)->{stopPlayer();selected=index;hardwareSurfaceRetry=false;versionConfirmed=true;audioIndex=subtitleIndex=PlaybackSelection.AUTO;dialog.dismiss();startSource();}).show();
+        hideLoading();PlayerChoiceDialog.create(this,"选择播放版本",labels,selected,(dialog,index)->{stopPlayer();selected=index;hardwareSurfaceRetry=false;manualOriginalOverride=false;versionConfirmed=true;audioIndex=subtitleIndex=PlaybackSelection.AUTO;dialog.dismiss();startSource();}).show();
     }
+    private int effectiveQualitySelection(){return TranscodeChoice.effectiveQualitySelection(new TvPreferences(this,api).bitrateLimit(),manualOriginalOverride);}
     private void startSource(){
         if(!foreground||!versionConfirmed||info==null||player!=null||pendingAdvance||assistancePending)return;
         try{
             showLoading();playbackTiming.event("source_start");
             completedByCredits=false;
             source=transcodeSource==null?info.getJSONArray("MediaSources").getJSONObject(selected):transcodeSource;
-            int quality=new TvPreferences(this,api).bitrateLimit();
-            String planned=transcodeSource!=null||bitrateAttempted||assistanceDisabled||softwareVideo||source.optString("Container").equalsIgnoreCase("iso")?"":
+            int quality=effectiveQualitySelection();
+            TranscodeChoice.WanAutoPlan wanPlan=transcodeSource!=null||bitrateAttempted||softwareVideo?null:
+                    TranscodeChoice.wanAutoPlan(source,quality,manualOriginalOverride,assistanceDisabled);
+            if(wanPlan!=null){
+                playbackTiming.event("wan_auto_transcode","reason="+wanPlan.reason+" bitrate="+wanPlan.bitrate+" width="+wanPlan.maxWidth+" height="+wanPlan.maxHeight);
+                requestAssistance(wanPlan.reason,wanPlan);
+                return;
+            }
+            String planned=transcodeSource!=null||bitrateAttempted||assistanceDisabled||softwareVideo||manualOriginalOverride||source.optString("Container").equalsIgnoreCase("iso")?"":
                     TranscodeChoice.required(source,quality)?"user_bitrate":TranscodeChoice.hardwareRequired(source,TranscodeChoice.sourceCapabilities(source))?"hardware_limit":"";
             int generation=++networkGeneration;
             lastPlaybackDiagnostic=0;
@@ -405,7 +417,7 @@ public final class PlayerActivity extends TvActivity {
                 @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,Player.PositionInfo newPosition,int reason){if(reason==Player.DISCONTINUITY_REASON_SEEK||reason==Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT){if(playbackNetwork!=null)playbackNetwork.afterSeek(android.os.SystemClock.elapsedRealtime());if(musicVideoAudio!=null)musicVideoAudio.resyncAfterSeek();}}
                 @Override public void onVideoSizeChanged(VideoSize size){applyVideoRotation(size);}
                 @Override public void onTracksChanged(Tracks tracks){applyInitialTrack(C.TRACK_TYPE_AUDIO);applyInitialTrack(C.TRACK_TYPE_TEXT);if(subtitleOffsets!=null)subtitleOffsets.selectedChanged();updateTrackButtons();}
-                @Override public void onPlaybackStateChanged(int state){playbackTiming.event("state_"+state,"position_ms="+(player==null?-1:player.getCurrentPosition())+" buffered_ms="+(player==null?-1:player.getTotalBufferedDuration()));if(state==Player.STATE_READY&&!reportedStart){reportedStart=true;report("Started");timer.postDelayed(progress,10000);hideLoading();status.setVisibility(View.GONE);if(skipNotice!=null&&DirectLinkRecovery.RETRY_NOTICE.equals(skipNotice.getText().toString()))hideSkipNotice.run();updateTrackButtons();if(introSkippedAtStart){introSkippedAtStart=false;showSkipNotice(initialSkipNotice,2200);}if(autoTranscodeNoticePending){autoTranscodeNoticePending=false;autoTranscodeNoticeUntil=android.os.SystemClock.elapsedRealtime()+4000;showUnifiedNotice("已自动转码",4000);}}if(state==Player.STATE_ENDED)advanceQueue();}
+                @Override public void onPlaybackStateChanged(int state){playbackTiming.event("state_"+state,"position_ms="+(player==null?-1:player.getCurrentPosition())+" buffered_ms="+(player==null?-1:player.getTotalBufferedDuration()));if(state==Player.STATE_READY&&!reportedStart){reportedStart=true;report("Started");timer.postDelayed(progress,10000);hideLoading();status.setVisibility(View.GONE);if(skipNotice!=null&&DirectLinkRecovery.RETRY_NOTICE.equals(skipNotice.getText().toString()))hideSkipNotice.run();updateTrackButtons();if(introSkippedAtStart){introSkippedAtStart=false;showSkipNotice(initialSkipNotice,2200);}if(autoTranscodeNoticePending){autoTranscodeNoticePending=false;autoTranscodeNoticeUntil=android.os.SystemClock.elapsedRealtime()+4000;showUnifiedNotice(autoTranscodeNoticeText,4000);}}if(state==Player.STATE_ENDED)advanceQueue();}
                 @Override public void onPlayerError(PlaybackException error){handlePlayerError(error);}
             });
             applyDanmakuState(info.optJSONObject("Danmaku"));
@@ -680,24 +692,40 @@ public final class PlayerActivity extends TvActivity {
         for(JSONObject stream:PlaybackSelection.streams(source,subtitles)){TrackRef ref=findTrack(stream,type);if(ref!=null&&ref.group.isTrackSelected(ref.index))return PlaybackSelection.streamLabel(stream);}
         return PlaybackSelection.selectionLabel(source,subtitles?subtitleIndex:audioIndex,subtitles);
     }
-    private void updateTrackButtons(){versionButton.setText("版本 · "+PlaybackSelection.slotLabel(source));audioButton.setText("音轨 · "+currentTrackTitle(false));subtitleButton.setText("字幕 · "+currentTrackTitle(true));decoderButton.setText(softwareVideo?"解码 · 软件兼容":"解码 · 自动");int limit=new TvPreferences(this,api).bitrateLimit();bitrateButton.setText("质量 · "+TranscodeChoice.label(limit));}
+    private void updateTrackButtons(){versionButton.setText("版本 · "+PlaybackSelection.slotLabel(source));audioButton.setText("音轨 · "+currentTrackTitle(false));subtitleButton.setText("字幕 · "+currentTrackTitle(true));decoderButton.setText(softwareVideo?"解码 · 软件兼容":"解码 · 自动");bitrateButton.setText("质量 · "+TranscodeChoice.label(effectiveQualitySelection()));}
 
     private void chooseBitrate(){
-        if(source==null)return;int limit=new TvPreferences(this,api).bitrateLimit(),checked=TranscodeChoice.index(limit);
+        if(source==null)return;int checked=TranscodeChoice.index(effectiveQualitySelection());
         video.setControllerShowTimeoutMs(0);
         AlertDialog dialog=PlayerChoiceDialog.create(this,"播放质量",TranscodeChoice.LABELS,checked,(choice,index)->{
-            int limitWanted=TranscodeChoice.BITRATES[index];new TvPreferences(this,api).setBitrateLimit(limitWanted);automaticNetworkBitrate=0;hardwareSurfaceRetry=false;choice.dismiss();
-            if(limitWanted==0){stopPlayer();startSource();}
-            else{bitrateAttempted=false;if(player!=null)position=Math.max(0,player.getCurrentPosition());JSONObject original=info.optJSONArray("MediaSources").optJSONObject(selected);requestAssistance(!TranscodeChoice.required(original,limitWanted)&&TranscodeChoice.hardwareRequired(original,TranscodeChoice.sourceCapabilities(original))?"hardware_limit":"user_bitrate");}
+            int limitWanted=TranscodeChoice.BITRATES[index];
+            boolean chooseOriginal=limitWanted==TranscodeChoice.ORIGINAL;
+            manualOriginalOverride=chooseOriginal;
+            new TvPreferences(this,api).setBitrateLimit(chooseOriginal?TranscodeChoice.AUTO:limitWanted);
+            automaticNetworkBitrate=0;hardwareSurfaceRetry=false;choice.dismiss();
+            if(limitWanted<=0){stopPlayer();startSource();}
+            else{
+                activeWanAutoPlan=null;
+                if(assistancePending){assistanceRevision++;assistancePending=false;}
+                bitrateAttempted=false;
+                if(player!=null)position=Math.max(0,player.getCurrentPosition());
+                JSONObject original=info.optJSONArray("MediaSources").optJSONObject(selected);
+                requestAssistance(!TranscodeChoice.required(original,limitWanted)&&TranscodeChoice.hardwareRequired(original,TranscodeChoice.sourceCapabilities(original))?"hardware_limit":"user_bitrate");
+            }
         });
         dialog.setOnDismissListener(value->{video.setControllerShowTimeoutMs(5000);showControls();bitrateButton.requestFocus();});dialog.show();
     }
-    private void requestAssistance(String reason){
+    private void requestAssistance(String reason){requestAssistance(reason,null);}
+    private void requestAssistance(String reason,TranscodeChoice.WanAutoPlan wanPlan){
         if(assistancePending||assistanceDisabled||!foreground||source==null)return;
         int revision=++assistanceRevision;assistancePending=true;bitrateAttempted=true;showLoading();
-        playbackTiming.event("assistance_requested","reason="+reason+" network_bitrate="+automaticNetworkBitrate);
+        int quality=effectiveQualitySelection();
+        TranscodeChoice.WanAutoPlan effectiveWanPlan=wanPlan!=null?wanPlan:
+                (quality==TranscodeChoice.AUTO&&!manualOriginalOverride&&!"user_bitrate".equals(reason)?activeWanAutoPlan:null);
+        TranscodeChoice.RequestLimits limits=TranscodeChoice.resolveRequestLimits(quality,effectiveWanPlan);
+        playbackTiming.event("assistance_requested","reason="+reason+" bitrate="+limits.bitrate+" width="+limits.maxWidth+" height="+limits.maxHeight+" network_bitrate="+automaticNetworkBitrate);
         String expectedItem=itemId,expectedSource=source.optString("Id"),expectedPlay=playSession;
-        long at=player==null?position:Math.max(0,player.getCurrentPosition());int limit=new TvPreferences(this,api).bitrateLimit();
+        long at=player==null?position:Math.max(0,player.getCurrentPosition());
         JSONObject original=info.optJSONArray("MediaSources").optJSONObject(selected);
         int requestedAudio=audioIndex==PlaybackSelection.AUTO?PlaybackSelection.defaultIndex(original,false):audioIndex;
         int locked=new TvPreferences(this,api).seasonAudio(seasonKey);
@@ -705,9 +733,17 @@ public final class PlayerActivity extends TvActivity {
         final int audioRequested=requestedAudio<0?-1:requestedAudio;
         final int subtitleRequested=subtitleIndex;
         int networkLimit=automaticNetworkBitrate;
+        boolean wanAutoFallback=wanPlan!=null&&player==null&&transcodeSource==null;
         reports.execute(()->{
             JSONObject result=null;String failure="";
-            try{result=api.post("/api/tv/Items/"+EtknApi.encode(expectedItem)+"/Transcode",new JSONObject().put("MediaSourceId",expectedSource).put("PlaySessionId",expectedPlay).put("PositionTicks",at*10000).put("Reason",reason).put("Bitrate",limit).put("MaxWidth",TranscodeChoice.width(limit)).put("MaxHeight",TranscodeChoice.height(limit)).put("NetworkBitrate",networkLimit).put("H264",TranscodeChoice.capabilities(original)).put("HEVC",TranscodeChoice.hevcCapabilities(original)).put("HevcHdr10",TranscodeChoice.hdrCapabilities(PlayerActivity.this,original)).put("AudioStreamIndex",audioRequested).put("SubtitleIndex",subtitleRequested));}
+            try{
+                JSONObject payload=TranscodeChoice.buildTranscodePayload(
+                        expectedSource,expectedPlay,at*10000,reason,limits,networkLimit,
+                        TranscodeChoice.capabilities(original),TranscodeChoice.hevcCapabilities(original),
+                        TranscodeChoice.hdrCapabilities(PlayerActivity.this,original),
+                        audioRequested,subtitleRequested);
+                result=api.post("/api/tv/Items/"+EtknApi.encode(expectedItem)+"/Transcode",payload);
+            }
             catch(Exception error){failure=error.getMessage()==null?"服务端协助转码失败":error.getMessage();}
             JSONObject response=result;String error=failure;
             runOnUiThread(()->{
@@ -716,16 +752,41 @@ public final class PlayerActivity extends TvActivity {
                     return;
                 }
                 assistancePending=false;
-                if(response==null){message(error);showControls();return;}
+                if(response==null){
+                    if(wanAutoFallback){
+                        activeWanAutoPlan=null;
+                        autoTranscodeNoticePending=true;
+                        autoTranscodeNoticeText="外网自动转码失败，已回退原画";
+                        playbackTiming.event("wan_auto_transcode_fallback",error);
+                        startSource();
+                        return;
+                    }
+                    message(error);showControls();return;
+                }
                 if(response.optBoolean("DirectPlay")){
                     boolean disabled=response.has("AssistanceAllowed")&&!response.optBoolean("AssistanceAllowed");
+                    activeWanAutoPlan=null;
                     if(transcodeSource!=null){stopPlayer();assistanceDisabled=disabled;startSource();}
                     else{assistanceDisabled=disabled;hideLoading();if(player==null)startSource();}
                     return;
                 }
-                transcodeSession=response.optString("SessionId");transcodeSource=response.optJSONObject("MediaSource");softwareVideo=false;softwareAudio=false;hardwareSurfaceRetry=false;
-                if(transcodeSession.isEmpty()||transcodeSource==null){message("服务端未返回可用转码流");return;}
-                autoTranscodeNoticePending=!reason.equals("user_bitrate")&&!reason.equals("track_switch")&&!reason.equals("subtitle");
+                String sessionId=response.optString("SessionId");
+                JSONObject nextTranscodeSource=response.optJSONObject("MediaSource");
+                if(sessionId.isEmpty()||nextTranscodeSource==null){
+                    if(wanAutoFallback){
+                        activeWanAutoPlan=null;
+                        autoTranscodeNoticePending=true;
+                        autoTranscodeNoticeText="外网自动转码失败，已回退原画";
+                        playbackTiming.event("wan_auto_transcode_fallback","empty_media_source");
+                        startSource();
+                        return;
+                    }
+                    message("服务端未返回可用转码流");return;
+                }
+                transcodeSession=sessionId;transcodeSource=nextTranscodeSource;activeWanAutoPlan=effectiveWanPlan;
+                softwareVideo=false;softwareAudio=false;hardwareSurfaceRetry=false;
+                if(wanPlan!=null){autoTranscodeNoticePending=true;autoTranscodeNoticeText=TranscodeChoice.WAN_AUTO_NOTICE;}
+                else{autoTranscodeNoticePending=!reason.equals("user_bitrate")&&!reason.equals("track_switch")&&!reason.equals("subtitle");autoTranscodeNoticeText="已自动转码";}
                 directLinkRetry.reset();
                 stopPlayer(false);videoAssistAttempted=false;
                 playbackTiming.event("server_transcode",response.optString("Method"));startSource();
@@ -734,7 +795,7 @@ public final class PlayerActivity extends TvActivity {
         });
     }
     private void clearAssistance(){
-        automaticNetworkBitrate=0;networkRetryAfter=0;autoTranscodeNoticePending=false;
+        automaticNetworkBitrate=0;networkRetryAfter=0;autoTranscodeNoticePending=false;autoTranscodeNoticeText="已自动转码";activeWanAutoPlan=null;
         assistanceRevision++;assistancePending=false;bitrateAttempted=false;audioAssistAttempted=false;videoAssistAttempted=false;assistanceDisabled=false;String id=transcodeSession;transcodeSession="";transcodeSource=null;
         if(!id.isEmpty())reports.execute(()->{try{api.delete("/api/tv/Transcodes/"+id);}catch(Exception ignored){}});
     }
@@ -846,7 +907,7 @@ public final class PlayerActivity extends TvActivity {
     @Override protected void onPause(){cancelConfirm();cancelCreditsCountdown();hideSeekProgress();super.onPause();}
     @Override protected void onStop(){foreground=false;stopPlayer();clearAssistance();super.onStop();}
     @Override protected void onDestroy(){if(seekThumbnails!=null)seekThumbnails.close();timer.removeCallbacksAndMessages(null);reports.shutdown();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle state){if(musicVideoAudioOverride!=null)state.putBoolean("musicVideoAudio",musicVideoAudioOverride);state.putFloat("speed",playbackSpeed);state.putLong("position",player==null?position:player.getCurrentPosition());state.putString("sourceId",source==null?getIntent().getStringExtra("sourceId"):source.optString("Id"));state.putInt("audioIndex",audioIndex);state.putInt("subtitleIndex",subtitleIndex);state.putBoolean("softwareVideo",softwareVideo);state.putBoolean("hardwareSurfaceRetry",hardwareSurfaceRetry);state.putBoolean("softwareAudio",softwareAudio);state.putBoolean("enhancedSubtitles",enhancedSubtitles);state.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){if(musicVideoAudioOverride!=null)state.putBoolean("musicVideoAudio",musicVideoAudioOverride);state.putBoolean("manualOriginalOverride",manualOriginalOverride);state.putFloat("speed",playbackSpeed);state.putLong("position",player==null?position:player.getCurrentPosition());state.putString("sourceId",source==null?getIntent().getStringExtra("sourceId"):source.optString("Id"));state.putInt("audioIndex",audioIndex);state.putInt("subtitleIndex",subtitleIndex);state.putBoolean("softwareVideo",softwareVideo);state.putBoolean("hardwareSurfaceRetry",hardwareSurfaceRetry);state.putBoolean("softwareAudio",softwareAudio);state.putBoolean("enhancedSubtitles",enhancedSubtitles);state.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());super.onSaveInstanceState(state);}
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
         if(key==KeyEvent.KEYCODE_BACK){cancelConfirm();if(down&&event.getRepeatCount()==0){if(episodePanel.isShown())hideEpisodes();else if(creditsCountdownStartedAt>=0){creditsSkipCancelled=true;cancelCreditsCountdown();}else if(seekKeys||controls.getVisibility()==View.VISIBLE||video.isControllerFullyVisible()){hideSeekProgress();video.hideController();controls.setVisibility(View.GONE);video.requestFocus();}else finish();}return true;}
