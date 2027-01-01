@@ -21,13 +21,24 @@ final class TvRenderersFactory extends DefaultRenderersFactory {
     TvRenderersFactory(Context context,boolean softwareVideo){
         this(context,softwareVideo,true);
     }
-    private final boolean softwareVideo,softwareAudio;
+    private final boolean softwareVideo,softwareAudio,forceHdr10BaseLayer;
     TvRenderersFactory(Context context,boolean softwareVideo,boolean softwareAudio){
+        this(context,softwareVideo,softwareAudio,false);
+    }
+    TvRenderersFactory(Context context,boolean softwareVideo,boolean softwareAudio,boolean forceHdr10BaseLayer){
         super(context);
         this.softwareVideo=softwareVideo;
         this.softwareAudio=softwareAudio;
+        this.forceHdr10BaseLayer=forceHdr10BaseLayer;
         setEnableDecoderFallback(true);
         setExtensionRendererMode(softwareVideo?EXTENSION_RENDERER_MODE_PREFER:EXTENSION_RENDERER_MODE_ON);
+    }
+    static MediaCodecSelector hardwareOnlySelector(MediaCodecSelector selector){
+        return (mime,secure,tunneling)->{
+            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> result=new java.util.ArrayList<>();
+            for(androidx.media3.exoplayer.mediacodec.MediaCodecInfo codec:selector.getDecoderInfos(mime,secure,tunneling))if(codec.hardwareAccelerated)result.add(codec);
+            return result;
+        };
     }
     @SuppressWarnings("deprecation")
     @Override protected void buildTextRenderers(Context context,TextOutput output,Looper outputLooper,
@@ -43,12 +54,7 @@ final class TvRenderersFactory extends DefaultRenderersFactory {
     }
     @Override protected void buildVideoRenderers(Context context,int mode,MediaCodecSelector selector,
             boolean fallback,Handler handler,VideoRendererEventListener listener,long joining,ArrayList<Renderer> out){
-        MediaCodecSelector hardwareOnly=(mime,secure,tunneling)->{
-            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> result=new java.util.ArrayList<>();
-            for(androidx.media3.exoplayer.mediacodec.MediaCodecInfo codec:selector.getDecoderInfos(mime,secure,tunneling))if(codec.hardwareAccelerated)result.add(codec);
-            return result;
-        };
-        Renderer hardware=new TvVideoRenderer(context,softwareVideo?selector:hardwareOnly,handler,listener,joining);
+        Renderer hardware=new TvVideoRenderer(context,softwareVideo?selector:hardwareOnlySelector(selector),handler,listener,joining,forceHdr10BaseLayer);
         Renderer software=new FfmpegVideoRenderer(joining,handler,listener,50);
         if(softwareVideo)out.add(software);
         out.add(hardware);

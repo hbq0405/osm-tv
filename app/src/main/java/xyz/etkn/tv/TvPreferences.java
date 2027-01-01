@@ -9,6 +9,9 @@ final class TvPreferences {
     static final int SKIP_BUTTON=0,SKIP_AUTO=1,SKIP_OFF=2;
     static final String[] SKIP_LABELS={"显示跳过按钮","自动跳过","关闭"};
     static final String MUSIC_VIDEO_AUDIO="prefer_music_video_audio";
+    static final String DOLBY_VISION_HDR10_FALLBACK="dolby_vision_hdr10_fallback";
+    static boolean dolbyVisionHdr10Fallback(Context context){return context.getSharedPreferences("tv_preferences",Context.MODE_PRIVATE).getBoolean(DOLBY_VISION_HDR10_FALLBACK,false);}
+    static void setDolbyVisionHdr10Fallback(Context context,boolean enabled){context.getSharedPreferences("tv_preferences",Context.MODE_PRIVATE).edit().putBoolean(DOLBY_VISION_HDR10_FALLBACK,enabled).apply();}
     static final int IMAGE_EXTREMELY_SMALL=0,IMAGE_SMALL=1,IMAGE_MEDIUM=2,IMAGE_LARGE=3,IMAGE_EXTREMELY_LARGE=4;
     static final String[] IMAGE_SIZE_LABELS={"极小","小","中","大","极大"};
     private final SharedPreferences prefs;

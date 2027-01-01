@@ -19,8 +19,12 @@ final class BlurayMediaSourceFactory implements MediaSource.Factory {
     private final DataSource.Factory upstream;
     private final ExtractorsFactory extractors;
     private final androidx.media3.extractor.text.SubtitleParser.Factory subtitles;
+    private final boolean forceHdr10BaseLayer;
     BlurayMediaSourceFactory(MediaSource.Factory ordinary,DataSource.Factory upstream,ExtractorsFactory extractors,androidx.media3.extractor.text.SubtitleParser.Factory subtitles){
-        this.ordinary=ordinary;this.upstream=upstream;this.extractors=extractors;this.subtitles=subtitles;
+        this(ordinary,upstream,extractors,subtitles,false);
+    }
+    BlurayMediaSourceFactory(MediaSource.Factory ordinary,DataSource.Factory upstream,ExtractorsFactory extractors,androidx.media3.extractor.text.SubtitleParser.Factory subtitles,boolean forceHdr10BaseLayer){
+        this.ordinary=ordinary;this.upstream=upstream;this.extractors=extractors;this.subtitles=subtitles;this.forceHdr10BaseLayer=forceHdr10BaseLayer;
     }
     static boolean isIso(Uri uri){String path=uri.getPath();return path!=null&&path.toLowerCase(Locale.ROOT).endsWith(".iso");}
     @Override public MediaSource createMediaSource(MediaItem item){
@@ -39,7 +43,7 @@ final class BlurayMediaSourceFactory implements MediaSource.Factory {
         Session session=new Session(new BlurayInput(upstream,uri),playlist);
         DataSource.Factory data=()->new DiscDataSource(session,uri,upstream.createDataSource());
         ExtractorsFactory discExtractors=new ExtractorsFactory(){
-            @Override public Extractor[] createExtractors(){return new Extractor[]{new DiscExtractor(session)};}
+            @Override public Extractor[] createExtractors(){return new Extractor[]{new DiscExtractor(session,forceHdr10BaseLayer)};}
             @Override public Extractor[] createExtractors(Uri address,Map<String,List<String>> headers){return uri.equals(address)?createExtractors():extractors.createExtractors(address,headers);}
         };
         return new DefaultMediaSourceFactory(data,discExtractors).setSubtitleParserFactory(subtitles).createMediaSource(item);
@@ -77,12 +81,12 @@ final class BlurayMediaSourceFactory implements MediaSource.Factory {
         @Override public void close()throws IOException{if(!disc){fallback.close();return;}if(started){started=false;transferEnded();}}
     }
     private static final class DiscExtractor implements Extractor {
-        final Session session;ExtractorOutput output;
+        final Session session;final boolean forceHdr10BaseLayer;ExtractorOutput output;
         final Map<String,TrackOutput> knownTracks=new LinkedHashMap<>();final Map<Integer,TrackOutput> tracks=new HashMap<>();
         final Map<Integer,DiscPgsSampleAssembler> pgs=new HashMap<>();
         byte[] buffer=new byte[2*1024*1024];final long[] metadata=new long[3];
         boolean initialized;
-        DiscExtractor(Session session){this.session=session;}
+        DiscExtractor(Session session,boolean forceHdr10BaseLayer){this.session=session;this.forceHdr10BaseLayer=forceHdr10BaseLayer;}
         @Override public boolean sniff(ExtractorInput input){return true;}
         @Override public void init(ExtractorOutput output){this.output=output;}
         @Override public int read(ExtractorInput input,PositionHolder seek)throws IOException{
@@ -96,7 +100,7 @@ final class BlurayMediaSourceFactory implements MediaSource.Factory {
                         if(track.type==C.TRACK_TYPE_VIDEO)format.setWidth(track.width).setHeight(track.height).setMaxInputSize(buffer.length);
                         if(track.type==C.TRACK_TYPE_AUDIO)format.setChannelCount(track.channels).setSampleRate(track.sampleRate).setPcmEncoding(track.pcmEncoding);
                         if(track.initialization.length>0){byte[][] nals=MimeTypes.VIDEO_H264.equals(track.mime)?CodecSpecificDataUtil.splitNalUnits(track.initialization):null;format.setInitializationData(nals==null?Collections.singletonList(track.initialization):Arrays.asList(nals));}
-                        target=output.track(knownTracks.size(),track.type);target.format(TvExtractorsFactory.baseLayer(format.build()));knownTracks.put(identity,target);
+                        target=output.track(knownTracks.size(),track.type);target.format(TvExtractorsFactory.baseLayer(format.build(),forceHdr10BaseLayer));knownTracks.put(identity,target);
                     }
                     if(target!=null){tracks.put(track.index,target);if(MimeTypes.APPLICATION_PGS.equals(track.mime))pgs.put(track.index,new DiscPgsSampleAssembler(target));}
                 }

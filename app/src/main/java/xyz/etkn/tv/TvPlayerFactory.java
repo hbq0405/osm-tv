@@ -87,6 +87,9 @@ final class TvPlayerFactory {
         return create(context,subtitleView,softwareVideo,softwareAudio,enhancedSubtitles,translation,timing,network,null);
     }
     static ExoPlayer create(Context context,SubtitleView subtitleView,boolean softwareVideo,boolean softwareAudio,boolean enhancedSubtitles,SubtitleTranslation translation,PlaybackTiming timing,PlaybackNetwork network,SubtitleOffsetClock subtitleClock){
+        return create(context,subtitleView,softwareVideo,softwareAudio,enhancedSubtitles,translation,timing,network,subtitleClock,false);
+    }
+    static ExoPlayer create(Context context,SubtitleView subtitleView,boolean softwareVideo,boolean softwareAudio,boolean enhancedSubtitles,SubtitleTranslation translation,PlaybackTiming timing,PlaybackNetwork network,SubtitleOffsetClock subtitleClock,boolean dolbyVisionHdr10Fallback){
         if(subtitleView!=null)subtitleView.setStyle(new androidx.media3.ui.CaptionStyleCompat(android.graphics.Color.WHITE,android.graphics.Color.TRANSPARENT,android.graphics.Color.TRANSPARENT,androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,android.graphics.Color.BLACK,null));
         // Authentication stays in same-origin media URIs; never attach ETKN headers to CDN requests.
         DefaultDataSource.Factory data=new DefaultDataSource.Factory(context,httpDataSourceFactory(HTTP,EtknApi.USER_AGENT));
@@ -99,7 +102,8 @@ final class TvPlayerFactory {
         ExoPlayer.Builder builder=new ExoPlayer.Builder(context).setLoadControl(new DefaultLoadControl.Builder()
             .setBufferDurationsMs(50000,120000,2000,5000).setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(12000,false).setTargetBufferBytes(bufferMb*1024*1024).build());
-        RenderersFactory renderers=new TvRenderersFactory(context,softwareVideo,softwareAudio);
+        boolean forceHdr10BaseLayer=TvVideoRenderer.shouldForceHdr10BaseLayer(dolbyVisionHdr10Fallback,false,softwareVideo,TvVideoRenderer.hasHardwareDolbyVisionDecoder(androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT));
+        RenderersFactory renderers=new TvRenderersFactory(context,softwareVideo,softwareAudio,forceHdr10BaseLayer);
         AssHandler ass=enhancedSubtitles&&translation==null?new AssHandler(AssRenderType.OVERLAY_CANVAS,new AssHandlerConfig(10000,64,1920*1080)):null;
         // Keep embedded PGS raw for the decoder worker; external SUP still needs extraction parsing.
         SubtitleParser.Factory delegate=ass==null?new DefaultSubtitleParserFactory():new AssSubtitleParserFactory(ass);
@@ -114,7 +118,7 @@ final class TvPlayerFactory {
             };
             renderers=new AssRenderersFactory(ass,renderers);
         }
-        ExtractorsFactory videoExtractors=new TvExtractorsFactory(extractors,translation);
+        ExtractorsFactory videoExtractors=new TvExtractorsFactory(extractors,translation,forceHdr10BaseLayer);
         SubtitleParser.Factory externalParsers=new TvSubtitleParserFactory(delegate);
         DefaultMediaSourceFactory sources=new DefaultMediaSourceFactory(observed,videoExtractors).setSubtitleParserFactory(externalParsers);
         RenderersFactory originalRenderers=renderers;
@@ -123,7 +127,7 @@ final class TvPlayerFactory {
             if(subtitleClock!=null)for(int i=0;i<values.length;i++)values[i]=subtitleClock.wrap(values[i]);
             return values;
         };
-        ExoPlayer player=builder.setRenderersFactory(timedRenderers).setMediaSourceFactory(new BlurayMediaSourceFactory(sources,observed,videoExtractors,externalParsers)).build();
+        ExoPlayer player=builder.setRenderersFactory(timedRenderers).setMediaSourceFactory(new BlurayMediaSourceFactory(sources,observed,videoExtractors,externalParsers,forceHdr10BaseLayer)).build();
         try{
             if(ass!=null){ass.init(player);if(subtitleView!=null){subtitleView.addView(new AssSubtitleView(context,ass));SubtitleSize.bindAss(subtitleView,ass);}}
             return player;

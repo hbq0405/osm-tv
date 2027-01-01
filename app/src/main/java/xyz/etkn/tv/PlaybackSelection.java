@@ -26,11 +26,28 @@ final class PlaybackSelection {
         JSONArray streams=source==null?null:source.optJSONArray("MediaStreams");
         if(streams!=null)for(int i=0;i<streams.length();i++){
             JSONObject stream=streams.optJSONObject(i);if(stream==null||!"Video".equalsIgnoreCase(stream.optString("Type")))continue;
-            String range=stream.optString("VideoRange").toUpperCase(Locale.ROOT),extended=stream.optString("ExtendedVideoType").toUpperCase(Locale.ROOT);
+            String range=stream.optString("VideoRange").toUpperCase(Locale.ROOT),rangeType=stream.optString("VideoRangeType").toUpperCase(Locale.ROOT),extended=stream.optString("ExtendedVideoType").toUpperCase(Locale.ROOT);
             String transfer=stream.optString("ColorTransfer").toLowerCase(Locale.ROOT);
-            if(range.contains("HDR")||range.contains("DOLBY")||range.equals("HLG")||extended.contains("DOLBY")||transfer.equals("smpte2084")||transfer.equals("arib-std-b67"))return false;
+            if(range.contains("HDR")||range.contains("DOLBY")||range.contains("DOVI")||range.equals("HLG")
+                    ||rangeType.contains("HDR")||rangeType.contains("DOLBY")||rangeType.contains("DOVI")||rangeType.equals("HLG")
+                    ||extended.contains("DOLBY")||extended.contains("DOVI")||stream.optInt("DvProfile",0)>0
+                    ||transfer.equals("smpte2084")||transfer.equals("arib-std-b67"))return false;
         }
         return true;
+    }
+    static boolean isDualLayerDolbyVisionSource(JSONObject source){
+        JSONArray streams=source==null?null:source.optJSONArray("MediaStreams");
+        if(streams==null)return false;
+        for(int i=0;i<streams.length();i++){
+            JSONObject stream=streams.optJSONObject(i);if(stream==null||!"Video".equalsIgnoreCase(stream.optString("Type")))continue;
+            int profile=stream.optInt("DvProfile",0);
+            if(profile==7||profile==8||profile==4)return true;
+            if(profile==5)return false;
+            String range=(stream.optString("VideoRange")+" "+stream.optString("VideoRangeType")).toUpperCase(Locale.ROOT);
+            boolean hasDolby=range.contains("DOLBY")||range.contains("DOVI")||stream.optString("ExtendedVideoType").toUpperCase(Locale.ROOT).contains("DOLBY");
+            if(hasDolby&&(range.contains("HDR10")||range.contains("HLG")))return true;
+        }
+        return false;
     }
     static JSONObject nextEpisode(List<JSONObject> episodes,String currentId){
         JSONObject current=null,next=null;

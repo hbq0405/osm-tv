@@ -68,7 +68,7 @@ public final class PlayerActivity extends TvActivity {
     private long position;
     private int selected;
     private boolean foreground,reportedStart,versionConfirmed,audioPending,subtitlePending;
-    private boolean softwareVideo,hardwareSurfaceRetry,playWhenReady=true;
+    private boolean softwareVideo,hardwareSurfaceRetry,dolbyVisionHdr10Retry,playWhenReady=true;
     private boolean softwareAudio=true,enhancedSubtitles=true;
     private boolean videoFrameSeen,completedByCredits,introSkippedAtStart,creditsSkipCancelled;
     private long videoReadySince,sourceStartedAt,networkRetryAfter,lastPlaybackDiagnostic,autoTranscodeNoticeUntil;
@@ -121,7 +121,7 @@ public final class PlayerActivity extends TvActivity {
         boolean buffered=(state==Player.STATE_READY||state==Player.STATE_BUFFERING)&&player.getTotalBufferedDuration()>=2000&&pendingSeekPosition<0&&!player.isPlayingAd();
         if(!expected||videoFrameSeen||!player.getPlayWhenReady()||!buffered)videoReadySince=0;
         else if(videoReadySince==0)videoReadySince=android.os.SystemClock.elapsedRealtime();
-        else if(android.os.SystemClock.elapsedRealtime()-videoReadySince>=3000&&!assistancePending&&!videoAssistAttempted){videoAssistAttempted=true;if(transcodeSource==null)requestAssistance("no_first_frame");else{message("转码后仍未输出画面，请选择更低质量或其他版本");showControls();}}
+        else if(android.os.SystemClock.elapsedRealtime()-videoReadySince>=3000&&!assistancePending&&!videoAssistAttempted){if(tryDolbyVisionHdr10Fallback(null))return;videoAssistAttempted=true;if(transcodeSource==null)requestAssistance("no_first_frame");else{message("转码后仍未输出画面，请选择更低质量或其他版本");showControls();}}
         long now=android.os.SystemClock.elapsedRealtime();
         directLinkRetry.onPlaybackTick(now,state==Player.STATE_READY&&player.isPlaying());
         int quality=effectiveQualitySelection();
@@ -141,7 +141,7 @@ public final class PlayerActivity extends TvActivity {
         playbackSpeed=state==null?getIntent().getFloatExtra("speed",1f):state.getFloat("speed",1f);
         if (state != null && state.containsKey("musicVideoAudio")) musicVideoAudioOverride = state.getBoolean("musicVideoAudio");
         manualOriginalOverride=state!=null&&state.getBoolean("manualOriginalOverride");
-        softwareVideo=state!=null&&state.getBoolean("softwareVideo");hardwareSurfaceRetry=state!=null&&state.getBoolean("hardwareSurfaceRetry");
+        softwareVideo=state!=null&&state.getBoolean("softwareVideo");hardwareSurfaceRetry=state!=null&&state.getBoolean("hardwareSurfaceRetry");dolbyVisionHdr10Retry=state!=null&&state.getBoolean("dolbyVisionHdr10Retry");
         softwareAudio=state==null||state.getBoolean("softwareAudio",true);enhancedSubtitles=state==null||state.getBoolean("enhancedSubtitles",true);
         playWhenReady=state==null||state.getBoolean("playWhenReady",true);skipMode=new TvPreferences(this,api).skipMode();subtitleSize=new TvPreferences(this,api).subtitleSize();
         queueIds=getIntent().getStringArrayExtra("queue");queueIndex=getIntent().getIntExtra("queueIndex",0);queueMode=queueIds!=null&&queueIds.length>0;
@@ -334,7 +334,7 @@ public final class PlayerActivity extends TvActivity {
     private void chooseVersion(){
         if(info==null)return;JSONArray sources=info.optJSONArray("MediaSources");if(sources==null||sources.length()==0)return;
         String[] labels=new String[sources.length()];for(int i=0;i<labels.length;i++)labels[i]=PlaybackSelection.sourceLabel(sources.optJSONObject(i),i);
-        hideLoading();PlayerChoiceDialog.create(this,"选择播放版本",labels,selected,(dialog,index)->{stopPlayer();selected=index;hardwareSurfaceRetry=false;manualOriginalOverride=false;versionConfirmed=true;audioIndex=subtitleIndex=PlaybackSelection.AUTO;dialog.dismiss();startSource();}).show();
+        hideLoading();PlayerChoiceDialog.create(this,"选择播放版本",labels,selected,(dialog,index)->{stopPlayer();selected=index;hardwareSurfaceRetry=false;dolbyVisionHdr10Retry=false;manualOriginalOverride=false;versionConfirmed=true;audioIndex=subtitleIndex=PlaybackSelection.AUTO;dialog.dismiss();startSource();}).show();
     }
     private int effectiveQualitySelection(){return TranscodeChoice.effectiveQualitySelection(new TvPreferences(this,api).bitrateLimit(),manualOriginalOverride);}
     private void startSource(){
@@ -375,8 +375,9 @@ public final class PlayerActivity extends TvActivity {
             subtitleOffsets=new SubtitleOffsetSession(this,api,itemId,source,()->player,this::subtitleOffsetTarget);
             if(translationPlan!=null&&subtitleIndex==PlaybackSelection.AUTO)
                 translation=new SubtitleTranslation(api,itemId,source.optString("Id"),translationPlan,video,()->player,()->subtitleIndex==PlaybackSelection.AUTO,()->subtitleOffsets==null?0:subtitleOffsets.clock.milliseconds);
-            try{player=TvPlayerFactory.create(this,video.getSubtitleView(),softwareVideo,softwareAudio,enhancedSubtitles,translation,playbackTiming,playbackNetwork,subtitleOffsets.clock);}
-            catch(RuntimeException|LinkageError failure){if(!enhancedSubtitles)throw failure;enhancedSubtitles=false;TvPlayerFactory.clearAssView(video.getSubtitleView());player=TvPlayerFactory.create(this,video.getSubtitleView(),softwareVideo,softwareAudio,false,translation,playbackTiming,playbackNetwork,subtitleOffsets.clock);TvNotice.show(this,"特效字幕初始化失败，已切换兼容字幕",Toast.LENGTH_LONG);}
+            boolean dolbyHdr10Fallback=dolbyVisionHdr10FallbackEnabled();
+            try{player=TvPlayerFactory.create(this,video.getSubtitleView(),softwareVideo,softwareAudio,enhancedSubtitles,translation,playbackTiming,playbackNetwork,subtitleOffsets.clock,dolbyHdr10Fallback);}
+            catch(RuntimeException|LinkageError failure){if(!enhancedSubtitles)throw failure;enhancedSubtitles=false;TvPlayerFactory.clearAssView(video.getSubtitleView());player=TvPlayerFactory.create(this,video.getSubtitleView(),softwareVideo,softwareAudio,false,translation,playbackTiming,playbackNetwork,subtitleOffsets.clock,dolbyHdr10Fallback);TvNotice.show(this,"特效字幕初始化失败，已切换兼容字幕",Toast.LENGTH_LONG);}
             playbackTiming.event("player_created");
             video.setPlayer(player);player.setPlaybackSpeed(playbackSpeed);applySubtitleSize();
             List<MediaItem.SubtitleConfiguration> subtitles=new ArrayList<>();JSONArray streams=source.optJSONArray("MediaStreams");
@@ -478,9 +479,23 @@ public final class PlayerActivity extends TvActivity {
             if(softwareAudio){stopPlayer(false);softwareAudio=false;message("音频解码失败，正在尝试系统解码…");startSource();return;}
             if(!audioAssistAttempted&&transcodeSource==null){stopPlayer(false);audioAssistAttempted=true;requestAssistance("audio_error");return;}
         }
-        if(!softwareVideo&&TvPlayerFactory.rendererFailure(error,C.TRACK_TYPE_VIDEO)){recoverVideo();return;}
+        if(!softwareVideo&&TvPlayerFactory.rendererFailure(error,C.TRACK_TYPE_VIDEO)){recoverVideo(error);return;}
         if(recoverDirectLink(error))return;
         message("播放失败："+error.getErrorCodeName()+"。可切换解码模式或播放版本。");report("Stopped");showControls();
+    }
+    private boolean dolbyVisionHdr10FallbackEnabled(){return dolbyVisionHdr10Retry||TvPreferences.dolbyVisionHdr10Fallback(this);}
+    private Format activeVideoFormat(){
+        if(player==null)return null;
+        Format format=player.getVideoFormat();
+        if(format!=null)return format;
+        for(Tracks.Group group:player.getCurrentTracks().getGroups())if(group.getType()==C.TRACK_TYPE_VIDEO)for(int i=0;i<group.length;i++)if(group.isTrackSelected(i))return group.getTrackFormat(i);
+        return null;
+    }
+    private boolean tryDolbyVisionHdr10Fallback(PlaybackException error){
+        Format errorFormat=error instanceof androidx.media3.exoplayer.ExoPlaybackException?((androidx.media3.exoplayer.ExoPlaybackException)error).rendererFormat:null;
+        if(!TvVideoRenderer.shouldRetryDolbyVisionAsHdr10(softwareVideo,TvPreferences.dolbyVisionHdr10Fallback(this),dolbyVisionHdr10Retry,transcodeSource!=null,errorFormat,activeVideoFormat(),source))return false;
+        playbackTiming.event("dolby_vision_hdr10_fallback",error==null?"no_first_frame":error.getErrorCodeName());
+        stopPlayer(false);dolbyVisionHdr10Retry=true;startSource();showUnifiedNotice("杜比视界硬解异常，已自动回退 HDR10 硬解",3500);return true;
     }
     private boolean recoverDirectLink(PlaybackException error){
         boolean directPlay=transcodeSource==null&&(source==null||!source.optBoolean("IsTranscoding"));
@@ -503,7 +518,8 @@ public final class PlayerActivity extends TvActivity {
         timer.postDelayed(directLinkRetryRunnable,delayMs);
         return true;
     }
-    private void recoverVideo(){
+    private void recoverVideo(PlaybackException error){
+        if(tryDolbyVisionHdr10Fallback(error))return;
         if(!softwareVideo&&!hardwareSurfaceRetry&&video.getVideoSurfaceView() instanceof TextureView){
             playbackTiming.event("hardware_surface_retry","buffered_ms="+player.getTotalBufferedDuration());
             stopPlayer(false);hardwareSurfaceRetry=true;message("正在重试硬件视频输出…");startSource();
@@ -702,7 +718,7 @@ public final class PlayerActivity extends TvActivity {
             boolean chooseOriginal=limitWanted==TranscodeChoice.ORIGINAL;
             manualOriginalOverride=chooseOriginal;
             new TvPreferences(this,api).setBitrateLimit(chooseOriginal?TranscodeChoice.AUTO:limitWanted);
-            automaticNetworkBitrate=0;hardwareSurfaceRetry=false;choice.dismiss();
+            automaticNetworkBitrate=0;hardwareSurfaceRetry=false;dolbyVisionHdr10Retry=false;choice.dismiss();
             if(limitWanted<=0){stopPlayer();startSource();}
             else{
                 activeWanAutoPlan=null;
@@ -784,7 +800,7 @@ public final class PlayerActivity extends TvActivity {
                     message("服务端未返回可用转码流");return;
                 }
                 transcodeSession=sessionId;transcodeSource=nextTranscodeSource;activeWanAutoPlan=effectiveWanPlan;
-                softwareVideo=false;softwareAudio=false;hardwareSurfaceRetry=false;
+                softwareVideo=false;softwareAudio=false;hardwareSurfaceRetry=false;dolbyVisionHdr10Retry=false;
                 if(wanPlan!=null){autoTranscodeNoticePending=true;autoTranscodeNoticeText=TranscodeChoice.WAN_AUTO_NOTICE;}
                 else{autoTranscodeNoticePending=!reason.equals("user_bitrate")&&!reason.equals("track_switch")&&!reason.equals("subtitle");autoTranscodeNoticeText="已自动转码";}
                 directLinkRetry.reset();
@@ -877,7 +893,7 @@ public final class PlayerActivity extends TvActivity {
     }
     private void chooseDecoder(){
         if(source==null)return;video.setControllerShowTimeoutMs(0);
-        AlertDialog dialog=PlayerChoiceDialog.create(this,"视频解码",new String[]{"硬件解码：优先使用设备解码器","软件兼容：高分辨率可能较慢"},softwareVideo?1:0,(choice,index)->{if(player==null||softwareVideo!=(index==1)){stopPlayer();softwareVideo=index==1;hardwareSurfaceRetry=false;startSource();}choice.dismiss();});
+        AlertDialog dialog=PlayerChoiceDialog.create(this,"视频解码",new String[]{"硬件解码：优先使用设备解码器","软件兼容：高分辨率可能较慢"},softwareVideo?1:0,(choice,index)->{if(player==null||softwareVideo!=(index==1)){stopPlayer();softwareVideo=index==1;hardwareSurfaceRetry=false;dolbyVisionHdr10Retry=false;startSource();}choice.dismiss();});
         dialog.setOnDismissListener(value->{video.setControllerShowTimeoutMs(5000);showControls();});dialog.show();
     }
     private void report(String event){
@@ -907,7 +923,7 @@ public final class PlayerActivity extends TvActivity {
     @Override protected void onPause(){cancelConfirm();cancelCreditsCountdown();hideSeekProgress();super.onPause();}
     @Override protected void onStop(){foreground=false;stopPlayer();clearAssistance();super.onStop();}
     @Override protected void onDestroy(){if(seekThumbnails!=null)seekThumbnails.close();timer.removeCallbacksAndMessages(null);reports.shutdown();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle state){if(musicVideoAudioOverride!=null)state.putBoolean("musicVideoAudio",musicVideoAudioOverride);state.putBoolean("manualOriginalOverride",manualOriginalOverride);state.putFloat("speed",playbackSpeed);state.putLong("position",player==null?position:player.getCurrentPosition());state.putString("sourceId",source==null?getIntent().getStringExtra("sourceId"):source.optString("Id"));state.putInt("audioIndex",audioIndex);state.putInt("subtitleIndex",subtitleIndex);state.putBoolean("softwareVideo",softwareVideo);state.putBoolean("hardwareSurfaceRetry",hardwareSurfaceRetry);state.putBoolean("softwareAudio",softwareAudio);state.putBoolean("enhancedSubtitles",enhancedSubtitles);state.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){if(musicVideoAudioOverride!=null)state.putBoolean("musicVideoAudio",musicVideoAudioOverride);state.putBoolean("manualOriginalOverride",manualOriginalOverride);state.putFloat("speed",playbackSpeed);state.putLong("position",player==null?position:player.getCurrentPosition());state.putString("sourceId",source==null?getIntent().getStringExtra("sourceId"):source.optString("Id"));state.putInt("audioIndex",audioIndex);state.putInt("subtitleIndex",subtitleIndex);state.putBoolean("softwareVideo",softwareVideo);state.putBoolean("hardwareSurfaceRetry",hardwareSurfaceRetry);state.putBoolean("dolbyVisionHdr10Retry",dolbyVisionHdr10Retry);state.putBoolean("softwareAudio",softwareAudio);state.putBoolean("enhancedSubtitles",enhancedSubtitles);state.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());super.onSaveInstanceState(state);}
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
         if(key==KeyEvent.KEYCODE_BACK){cancelConfirm();if(down&&event.getRepeatCount()==0){if(episodePanel.isShown())hideEpisodes();else if(creditsCountdownStartedAt>=0){creditsSkipCancelled=true;cancelCreditsCountdown();}else if(seekKeys||controls.getVisibility()==View.VISIBLE||video.isControllerFullyVisible()){hideSeekProgress();video.hideController();controls.setVisibility(View.GONE);video.requestFocus();}else finish();}return true;}

@@ -60,6 +60,7 @@ public final class SettingsActivity extends TvActivity {
             playback.addView(note("共享偏好按账号保存，与 Web 双向同步；锁定偏好后全部暂停同步并禁止修改。片头片尾只对有标记的影片生效。"));
             TvPreferences preferences=new TvPreferences(this,api);
             sharedSwitch(playback,TvPreferences.MUSIC_VIDEO_AUDIO,"MV 优先播放音乐原声","有可用的关联歌曲时自动切换音源。",preferences.preferMusicVideoAudio());
+            playback.addView(switchRow("杜比视界兼容模式（双格式降级 HDR10）","默认关闭以优先点亮杜比视界；若个别电视播蓝光双层杜比视界黑屏或卡顿，可开启回退 HDR10（按本电视保存）。",TvPreferences.dolbyVisionHdr10Fallback(this),on->{TvPreferences.setDolbyVisionHdr10Fallback(this,on);status.setText(on?"已开启杜比视界兼容模式，下次播放将回退 HDR10。":"已关闭杜比视界兼容模式，下次播放优先原生杜比视界。");}));
             LinearLayout display=section("偏好设置 · 界面外观");
             appearanceRow(display,"mode","显示模式",()->chooseValue("显示模式",new String[]{"明亮","暗黑"},TvAppearance.dark()?1:0,value->saveClient("mode",value==0?"light":"dark")));
             appearanceRow(display,"theme_color","主题色",()->chooseColor("theme_color","主题色",TvAppearance.primary()));

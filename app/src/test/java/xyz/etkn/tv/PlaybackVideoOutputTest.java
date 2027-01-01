@@ -8,9 +8,11 @@ import static org.junit.Assert.*;
 public class PlaybackVideoOutputTest {
     private JSONObject source(JSONObject video)throws Exception{return new JSONObject().put("MediaStreams",new JSONArray().put(video.put("Type","Video")));}
     @Test public void hdrAndDolbySourcesKeepHardwareHdrOutputOnL055fcn()throws Exception{
-        for(JSONObject video:new JSONObject[]{new JSONObject().put("VideoRange","HDR10"),new JSONObject().put("VideoRange","HLG"),new JSONObject().put("VideoRange","DolbyVision HDR10"),new JSONObject().put("ExtendedVideoType","DolbyVision"),new JSONObject().put("ColorTransfer","smpte2084"),new JSONObject().put("ColorTransfer","arib-std-b67")}){
+        for(JSONObject video:new JSONObject[]{new JSONObject().put("VideoRange","HDR10"),new JSONObject().put("VideoRange","HLG"),new JSONObject().put("VideoRange","DolbyVision HDR10"),new JSONObject().put("VideoRange","DOVI"),new JSONObject().put("VideoRangeType","DOVIWithHDR10"),new JSONObject().put("DvProfile",7),new JSONObject().put("DvProfile",8),new JSONObject().put("ExtendedVideoType","DolbyVision"),new JSONObject().put("ColorTransfer","smpte2084"),new JSONObject().put("ColorTransfer","arib-std-b67")}){
             JSONObject media=source(video);
             assertFalse(PlaybackSelection.useTextureVideo(false,"L055FCN",28,media));
+            assertFalse(PlaybackSelection.useTextureVideo(false,"dv-tv",28,media));
+            assertFalse(PlaybackSelection.useTextureVideo(false,"dv-tv",33,media));
             assertTrue("软件兼容模式仍使用原有输出",PlaybackSelection.useTextureVideo(true,"L055FCN",28,media));
         }
     }
